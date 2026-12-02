@@ -19,7 +19,6 @@ import os
 import platform
 import shutil
 import stat
-import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -123,26 +122,27 @@ def tree_digest(root: Path) -> str:
     It reads no file content: a rewrite that keeps size and mtime is not detected.
     """
     lines: list[str] = []
+    paths = [root]
     for directory, names, files in os.walk(root):
         names.sort()
-        for name in sorted((*names, *files)):
-            path = Path(directory) / name
-            info = path.lstat()
-            kind = stat.S_IFMT(info.st_mode)
-            target = os.readlink(path) if stat.S_ISLNK(info.st_mode) else ""
-            size = info.st_size if stat.S_ISREG(info.st_mode) else 0
-            lines.append(
-                json.dumps(
-                    [
-                        path.relative_to(root).as_posix(),
-                        kind,
-                        stat.S_IMODE(info.st_mode),
-                        size,
-                        info.st_mtime_ns,
-                        target,
-                    ]
-                )
+        paths.extend(Path(directory) / name for name in sorted((*names, *files)))
+    for path in paths:
+        info = path.lstat()
+        kind = stat.S_IFMT(info.st_mode)
+        target = os.readlink(path) if stat.S_ISLNK(info.st_mode) else ""
+        size = info.st_size if stat.S_ISREG(info.st_mode) else 0
+        lines.append(
+            json.dumps(
+                [
+                    path.relative_to(root).as_posix(),
+                    kind,
+                    stat.S_IMODE(info.st_mode),
+                    size,
+                    info.st_mtime_ns,
+                    target,
+                ]
             )
+        )
     return "sha256:" + hashlib.sha256("\n".join(lines).encode()).hexdigest()
 
 
@@ -244,8 +244,8 @@ class Entry:
             )
 
     def touch(self) -> None:
-        # Recency for cleanup; the entry directory itself stays writable.
-        (self.directory / "used").write_text(str(time.time_ns()), encoding="utf-8")
+        # Recency for cleanup is this file's mtime; the entry directory stays writable.
+        (self.directory / "used").touch()
 
 
 class PreparedEnvironments:
@@ -377,8 +377,8 @@ def prune(repository: Path, keep: int) -> dict[str, object]:
 
     def recency(key: str) -> int:
         try:
-            return int((store / key / "used").read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+            return (store / key / "used").stat().st_mtime_ns
+        except OSError:
             return 0
 
     ordered = sorted(keys, key=recency, reverse=True)

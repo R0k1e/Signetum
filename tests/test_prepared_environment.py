@@ -226,11 +226,13 @@ def test_cleanup_keeps_recent_and_held_environments(declared, monkeypatch, capsy
     # The newest environment stays while a check holds it, even with nothing kept.
     commit_file(work, "feature.txt")
     (state / "hold-check").touch()
-    holder = threading.Thread(target=ready, args=(work,))
+    outcome: list[dict[str, Any]] = []
+    holder = threading.Thread(target=lambda: outcome.append(ready(work)))
     holder.start()
     wait_for(state / "checking")
     held = cleanup(root, "--keep", "0", monkeypatch=monkeypatch, capsys=capsys)
     (state / "release-check").touch()
     holder.join(timeout=300)
+    assert outcome and outcome[0]["status"] == "ready"
     assert {"key": keys[-1], "reason": "in use"} in held["retained"]
     assert keys[1] in {item["key"] for item in held["removed"]}
