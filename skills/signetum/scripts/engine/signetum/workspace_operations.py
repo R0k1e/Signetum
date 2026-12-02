@@ -51,12 +51,16 @@ from signetum.workspaces import (
 )
 
 
-def worktree_prepare(repository: Path, *, allow_merge: bool = False) -> PreparationResult:
+def worktree_prepare(
+    repository: Path, *, allow_merge: bool = False, temporary: str | None = None
+) -> PreparationResult:
+    """Prepare a worktree; ``temporary`` names the operation that removes it afterwards."""
     result = prepare_workspace(
         repository,
         lambda: configured_validation(load_manifest(repository / "signetum.toml"))[0],
         wt.run_tool,
         allow_merge=allow_merge,
+        temporary=temporary,
     )
     install_commit_check(repository)
     return result

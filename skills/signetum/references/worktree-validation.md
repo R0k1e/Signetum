@@ -1,8 +1,11 @@
 # Work and validation
 
-Use the registered member workspace and its immutable base. Ready prepares and
-checks a temporary detached checkout of that committed tip, so an ignored file
-that is not in the commit cannot satisfy preparation. The editing worktree stays.
+Use the registered member workspace and its immutable base. Ready checks a
+temporary detached checkout of that committed tip, so an ignored file that is not
+in the commit cannot satisfy preparation. The editing worktree stays. Ready first
+resolves the selection and inheritance and prepares the checkout only when a shard
+will execute. A failing prepare shard names the committed source and its declared
+command; fix the cause, commit and run ready again, since the checkout is gone.
 Use a short task branch such as `change/isolate-runtime`, never an opaque identifier.
 Follow the project's commit convention. Subjects describe a durable outcome; keep
 related changes together instead of committing each journal event separately.

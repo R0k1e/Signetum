@@ -127,7 +127,7 @@ selects a staged conflict resolution from a temporary detached checkout of its m
 | Operation | Responsibility |
 | --- | --- |
 | `workspace-open branch base` | Record an immutable exact base and role before preparation; retries cannot change them. A base naming another open member's branch records that parent and its tip. On a base whose manifest this engine cannot load, it opens with preparation `unavailable` and the cause, for the member that migrates it. |
-| `ready [--explain]` | Qualify approved implemented changes by preparing and checking a temporary detached checkout of the clean exact member commit. Ignored files absent from that commit are absent from the check. The editing worktree stays. The result names each carried approval. This is the development loop; `--explain` only shows the selection. |
+| `ready [--explain]` | Qualify approved implemented changes by checking a temporary detached checkout of the clean exact member commit. Selection and inheritance are resolved first; the checkout is prepared only when a shard will execute, and the result's `preparation` says which. Ignored files absent from that commit are absent from the check. The editing worktree stays. The result names each carried approval. This is the development loop; `--explain` only shows the selection. |
 | `batch-open --actor owner --source approval [--name slug] --member path ... --message-file path ...` | Capture owner authorization and fresh delivery base, then admit only named ready members. One message file is required for each member, in the same order. Only batch synchronization later advances that base. |
 | `batch-admit --batch path --member path ... --message-file path ...` | Merge captured qualified tips, prepare and run the batch gate covering the admitted selection. One message file is required for each member. |
 | `batch-continue --batch path [--message-file path]` | Check resolved conflict state and its selection before completing its merge, then admit the members a conflicted admission left pending. The message was frozen when the operation started; a supplied file must match it. A failed gate leaves the merge continuable and the batch base unadvanced; admission refuses while the batch tip is a synchronization whose merged base the record has not reached. |
@@ -372,7 +372,13 @@ abandonment. An operation naming a workspace path, `workspace-abandon` and
 checkout, whatever the caller's directory. A prepare shard may rebuild ignored or derived state; preparation
 continues when it exits zero with the tracked source and index unchanged. A
 failing prepare shard is refused with its name, full declared command and the
-adapter's own `expected` when its last JSON output line carries one. Every workspace ends delivered, contained or abandoned. One removal
+adapter's own `expected` when its last JSON output line carries one. In a
+temporary checkout that ready or selection removes, the refusal names the
+committed source instead of the removed path. Ready proves inheritance before
+preparing, with tool identities observed in the unprepared checkout; when every
+shard the member gate would run inherits it prepares nothing, and when an
+identity cannot be observed or differs there it prepares and resolves again. A
+temporary batch selection checkout is prepared only for a selection provider. Every workspace ends delivered, contained or abandoned. One removal
 predicate serves maintenance cleanup and the `status`
 listing: a clean workspace that advanced from its base proves delivered when its
 tip is an ancestor of the fetched delivery branch, and contained when every

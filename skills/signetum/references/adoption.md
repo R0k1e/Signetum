@@ -111,8 +111,8 @@ Both use the same adoption flow:
 4. Apply the approved plan with `adopt apply --repository . --plan <plan.json>
    --expected-plan <digest>`. Changed source or targets require a fresh preview.
 5. Commit through the project's existing process and exercise a small authorized
-   change through `ready`. Ready prepares and checks a temporary detached checkout
-   of the committed tip. An ignored file that preparation needs and that is not
+   change through `ready`. Ready checks a temporary detached checkout of the
+   committed tip and prepares it when a shard will run. An ignored file that preparation needs and that is not
    in the commit fails ready. An ignored file preparation does not need does not
    fail readiness. The editing worktree stays. A prepare shard may rebuild stale
    ignored or derived state and continue; Signetum accepts it when it exits zero
@@ -139,6 +139,12 @@ fix rerun the whole suite.
   only orders. The first ready of a workspace, and any change to
   `signetum.toml`, lockfiles or tool identities, runs it fresh. Batch gates
   and final never inherit.
+- Ready decides what runs before it prepares. When every shard the member gate
+  would run inherits, ready prepares nothing and runs no shard, so a fixup a
+  rule maps to no shard costs neither the environment nor the network. This
+  needs `inherit = true` on every member shard, prepare shards included, and
+  tool identity commands that work before preparation; otherwise ready prepares
+  as before.
 - Declare `workers` and `worker_memory_mb` on a parallel-capable test shard and
   pass `{signetum.validation_workers}` as a whole argument to its runner, such as
   pytest-xdist's `-n`; the value can be 0. Confirm the tests share no mutable

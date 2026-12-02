@@ -25,6 +25,7 @@ from signetum.gate_records import (
 from signetum.git import git_output, immutable_git_reads
 from signetum.manifest import RepositoryManifest, load_manifest
 from signetum.operations import AdmissionError
+from signetum.preparation import PreparationResult
 from signetum.provenance import members_and_plans
 from signetum.publication_binding import bind_publication, review_local_inputs
 from signetum.repository_selection import select_repository
@@ -34,8 +35,10 @@ from signetum.validation import ValidationGraph
 from signetum.validation.configuration import member_shards as select_member_shards
 from signetum.validation.configuration import with_deferred_world
 from signetum.validation.execution import (
+    InheritedEvidence,
     ValidationAdapter,
     ValidationExecutionError,
+    ValidationInfrastructureError,
     ValidationInputs,
     execute_gate,
 )
@@ -120,7 +123,9 @@ def validate_workspace(
     execute: Callable[..., EvidenceReceipt] = execute_gate,
     execution_root: Path | None = None,
     delivery_authorization: dict[str, str] | None = None,
+    prepare: Callable[[], PreparationResult | None] | None = None,
 ) -> dict[str, object]:
+    """Validate one workspace; ``prepare`` runs only when a selected shard will execute."""
     if kind == "final":
         require_batch_engine(repository)
     elif delivery_authorization is not None:
@@ -229,8 +234,11 @@ def validate_workspace(
         waivers=waivers,
     )
     adapter = adapter_factory(execution, member_base=base)
-    inherited = (
-        find_test_inheritance(
+
+    def inheritance() -> InheritedEvidence | None:
+        if kind != "member" or not any(shard.inherit for shard in graph.shards):
+            return None
+        return find_test_inheritance(
             repository,
             manifest.impact.rules,
             graph,
@@ -248,9 +256,20 @@ def validate_workspace(
             else None,
             records_root=changes_root(manifest),
         )
-        if kind == "member" and any(shard.inherit for shard in graph.shards)
-        else None
-    )
+
+    preparation: dict[str, object] = {"status": "not-needed", "executed": []}
+    if prepare is None:
+        inherited = inheritance()
+    else:
+        idle, inherited = _idle_without_preparation(graph, gate, inheritance)
+        if not idle:
+            prepared = prepare()
+            preparation = (
+                {"status": "prepared", "executed": list(prepared["executed"])}
+                if prepared is not None
+                else {"status": "undeclared", "executed": []}
+            )
+            inherited = inheritance()
     branch = branch_name(repository)
     gate_base = git_output(repository, "rev-parse", base) if base else evidence_base
     if gate_base is None:
@@ -349,6 +368,30 @@ def validate_workspace(
     forget_failures(repository, branch)
     return {
         **payload,
+        **({"preparation": preparation} if prepare is not None else {}),
         "status": "ready" if kind == "member" else "final",
         "receipt": str(lifecycle_receipt),
     }
+
+
+def _idle_without_preparation(
+    graph: ValidationGraph,
+    gate: str,
+    inheritance: Callable[[], InheritedEvidence | None],
+) -> tuple[bool, InheritedEvidence | None]:
+    """Whether the gate executes no shard, proven before any preparation.
+
+    Only a gate whose every shard may inherit is tried: any other shard executes
+    regardless. A tool identity unobservable before preparation is not a verdict;
+    the caller then prepares and resolves inheritance again in the prepared checkout.
+    """
+    order = graph.execution_order(gate)
+    declared = {shard.name: shard for shard in graph.shards}
+    if not all(declared[name].inherit for name in order):
+        return False, None
+    try:
+        inherited = inheritance()
+    except ValidationInfrastructureError:
+        return False, None
+    covered = inherited.shards if inherited is not None else frozenset()
+    return set(order) <= covered, inherited

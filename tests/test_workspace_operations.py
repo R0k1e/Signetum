@@ -675,6 +675,25 @@ def test_failed_admission_preparation_keeps_merge_for_supported_retry(repository
     assert unchanged[0]["original"] == git_output(member, "rev-parse", "HEAD")
 
 
+def test_failed_ready_preparation_names_its_commit_and_command_not_the_removed_checkout(
+    repository,
+):
+    root, state = repository
+    member = opened(root, "plan/example")
+    commit_approval(member, "example")
+    tip = commit_file(member, "own.txt")
+    (state / "fail").touch()
+    with pytest.raises(InfrastructureError) as refusal:
+        lifecycle.validate(member, "member")
+    reported = f"{refusal.value}\n{refusal.value.expected}"
+    assert tip in str(refusal.value)
+    assert tip in refusal.value.expected
+    assert str(state) in refusal.value.expected
+    assert "signetum-ready-" not in reported
+    (state / "fail").unlink()
+    assert lifecycle.validate(member, "member")["status"] == "ready"
+
+
 def test_validated_delivery_keeps_active_runtime_until_cleanup_from_another_checkout(
     repository, monkeypatch
 ):
