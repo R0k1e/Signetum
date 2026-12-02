@@ -17,9 +17,10 @@ dependents.
 A shard command receives every engine value only through declared whole-argument
 `{signetum.*}` placeholders; no engine value travels in the environment.
 Configuration refuses unknown names, partial-argument use, placeholders in
-findings commands, any but `{signetum.validation_workers}` in ratchet commands, and
+findings commands, any but `{signetum.validation_workers}` in ratchet commands,
 `{signetum.schedule_file}` without `[validation] schedule_file`, a declared
-validation input. `{signetum.recovery_report_file}` receives the runner's
+validation input, and `{signetum.prepared_environment}` without
+`[validation.prepared_environment]` or in a shard that does not require its shard. `{signetum.recovery_report_file}` receives the runner's
 retry-recovered nodes and `{signetum.validation_workers}` the allocated worker cap.
 `{signetum.node_report_file}` receives first-attempt
 `{"failed": [...], "passed": [...]}` with optional `"unreached": [...]` and
@@ -34,7 +35,34 @@ a later gate; old ledgers are ignored. Unreached nodes and first failures fail
 the current run. Final executes every repository-selected shard to completion
 without failure or unreached nodes.
 Same argv does not make distinct shards interchangeable. Only explicit successful
-preparation can be reused within an operation.
+preparation can be reused within an operation, and across checkouts only through a
+declared prepared environment.
+
+A repository may declare one prepared environment in
+`[validation.prepared_environment]`: the prepare shard that builds it (`shard`),
+the paths it must produce (`outputs`), the committed paths that determine it
+(`inputs`) and the declared tools that run it (`tools`). Its key is the sha256 of
+a versioned document of the input blobs and every submodule gitlink in the
+prepared checkout's Git index, the command digests of the shard and its `requires`
+closure, the outputs, the tool identities observed as evidence observes them, and
+the host system and machine. Entries live at
+`<git-common-dir>/signetum/prepared/<key>/`. On a miss the shard runs once under a
+per-key lock with `{signetum.prepared_environment}` naming the entry's fixed
+`root`; tools record absolute paths in what they build, so the root is never
+moved. After the outputs exist the root is made read-only and the entry is
+published by atomically renaming its `entry.json`; a failure removes the
+unpublished entry. Concurrent preparations of one key wait for that lock and reuse
+the result. Wherever the shard would run, in preparation or a gate, a published
+entry is reused instead; a shard taking the placeholder holds the entry shared
+while it runs and refuses when none is published. Each use first compares the
+entry with its recorded digest of names, types, permissions, sizes, modification
+times and link targets and refuses on a mismatch, naming `maintenance cleanup
+--prepared`; contents are not read, so a rewrite keeping size and time, or a
+writer ignoring permissions, is not detected. Receipt shard details record the key
+for the shard and every shard that took the placeholder. Undeclared inputs are the
+project's responsibility; the detached checkout still exposes missing committed
+files. A ratchet command cannot take the placeholder, so the declaration refuses
+ratchet commands. Without the declaration preparation is unchanged.
 
 Tree checks bind immutable source and tools. World checks observe mutable external
 state, run fresh at final and never qualify reusable member evidence. A failing
@@ -367,7 +395,9 @@ avoids percent signs that break ELF linkers. Refuse symlink escapes and occupied
 paths before preparation; registrations identify branches, not machine paths.
 
 Existing maintenance owns preparation, authorized synchronization, cleanup and
-abandonment. An operation naming a workspace path, `workspace-abandon` and
+abandonment. `maintenance cleanup --prepared [--keep N]` removes prepared
+environments that fail verification and the least recently used beyond `N`
+(default 2); an environment whose lock a running preparation or check holds stays. An operation naming a workspace path, `workspace-abandon` and
 `cleanup --worktree`, acts on that workspace's repository through its primary
 checkout, whatever the caller's directory. A prepare shard may rebuild ignored or derived state; preparation
 continues when it exits zero with the tracked source and index unchanged. A

@@ -178,6 +178,58 @@ the user can see which paths skip which checks. `ready --explain` shows the
 selection for the current tip. Selection providers, weighted scheduling and CI
 partitions are described in [validation optimization](validation-optimization.md).
 
+#### Prepared environment
+
+Ready checks a fresh detached checkout each time, so a prepare shard such as
+`uv sync` rebuilds the whole environment on every run. Offer a prepared
+environment when that is slow or needs the network. Declare the prepare shard
+that builds it, the paths it builds, the committed inputs that determine it and
+the declared tools that run it:
+
+```toml
+[validation.prepared_environment]
+shard = "app:sync"
+outputs = [".venv"]
+inputs = ["uv.lock", "pyproject.toml", ".python-version"]
+tools = ["uv"]
+
+[[validation.shards]]
+name = "app:sync"
+command = ["sh", "-c", "UV_PROJECT_ENVIRONMENT=\"$1/.venv\" uv sync --locked --no-install-project --compile-bytecode", "sh", "{signetum.prepared_environment}"]
+
+[[validation.shards]]
+name = "app:tests"
+command = ["sh", "-c", "UV_PROJECT_ENVIRONMENT=\"$1/.venv\" PYTHONPATH=src uv run --no-sync pytest", "sh", "{signetum.prepared_environment}"]
+requires = ["app:sync"]
+```
+
+The shard must run in the `prepare` gate and write its outputs under the
+directory `{signetum.prepared_environment}` names; every other shard that takes
+the placeholder must `require` it. Signetum still removes `UV_PROJECT_ENVIRONMENT`
+and `VIRTUAL_ENV` from the caller and sets none, so commands name the environment
+themselves, as above. The environment is keyed by the inputs' committed content,
+submodule commits, the commands of the shard and what it requires, the tools'
+identities and the host platform; a changed key builds a new environment once
+and the same key is reused by every checkout, concurrent readies included.
+Anything the build reads that is not declared is the project's responsibility:
+declare it, or a stale environment can be reused. Committed files the checks
+need are still read from the detached checkout, so a missing one still fails.
+
+Do not install the project itself into the environment. uv records an editable
+install as an absolute path into the checkout that built it, which ready removes,
+so install with `--no-install-project` (or `--no-install-package <name>`), run
+with `uv run --no-sync` and put the package's source directory on `PYTHONPATH`.
+
+The environment is read-only. A check that writes into it fails, or, when it
+forces the write, the next use refuses with the environment's key: fix that check
+and run `maintenance cleanup --prepared`. Verification compares file names,
+types, permissions, sizes, modification times and link targets, not contents,
+so it misses a rewrite that keeps size and time and a writer such as root that
+ignores permissions. `maintenance cleanup --prepared --keep <n>` (default 2)
+removes environments that fail verification and the least recently used beyond
+`n`, never one in use. A ratchet command cannot name the environment, so the two
+are not declared together.
+
 Normal adoption writes only `signetum.toml`; it changes no host settings. No required AGENTS/CLAUDE pointer,
 architecture scaffolding, wrapper or copied engine is added. Legacy generated
 files may be retired only through explicit exact-hash entries in the same reviewed

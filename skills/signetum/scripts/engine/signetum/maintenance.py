@@ -12,6 +12,7 @@ from signetum.operation_records import (
     record_decision_mapping,
 )
 from signetum.operations import AdmissionError
+from signetum.validation.prepared import prune as prune_prepared
 from signetum.workspace_operations import (
     branch_abandon,
     cleanup,
@@ -58,6 +59,17 @@ def _parser() -> argparse.ArgumentParser:
     )
     clean.add_argument("--protected-worktree", type=Path, action="append", default=[])
     clean.add_argument("--discard", action="store_true")
+    clean.add_argument(
+        "--prepared",
+        action="store_true",
+        help=(
+            "Remove prepared environments that fail verification and the least recently "
+            "used beyond --keep; an environment in use is kept."
+        ),
+    )
+    clean.add_argument(
+        "--keep", type=int, default=2, help="Prepared environments to keep (default 2)."
+    )
     abandon = commands.add_parser(
         "workspace-abandon",
         description=(
@@ -122,6 +134,12 @@ def _dispatch(repository: Path, supplied: list[str]) -> dict[str, object]:
         )
     elif parsed.command == "worktree-prepare":
         result = dict(worktree_prepare(parsed.worktree.resolve()))
+    elif parsed.command == "cleanup" and parsed.prepared:
+        if parsed.worktree or parsed.branch or parsed.all_delivered or parsed.discard:
+            raise AdmissionError(
+                "--prepared cleans prepared environments only; select nothing else"
+            )
+        result = prune_prepared(repository, parsed.keep)
     elif parsed.command == "cleanup":
         result = cleanup(
             _named_repository(parsed.worktree, repository),
