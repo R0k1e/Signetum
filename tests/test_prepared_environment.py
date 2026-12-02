@@ -12,7 +12,7 @@ from change_fixtures import commit_approval
 from signetum import lifecycle, maintenance
 from signetum.git import git_output
 from signetum.operations import InfrastructureError
-from signetum.validation.prepared import PreparedEnvironmentError
+from signetum.validation.prepared import PreparedEnvironmentError, prune
 from test_workspace_operations import commit_file, opened
 
 # Appends one mark per build so concurrent builds cannot hide behind a lost update.
@@ -76,7 +76,9 @@ def declared(repository):
     (root / "env.lock").write_text("locked-v1\n")
     git_output(root, "add", ".")
     git_output(root, "commit", "-m", "declare a prepared environment")
-    return root, state
+    yield root, state
+    # Entries are read-only; scratch cleanup cannot remove them, so prune them all.
+    assert not prune(root, 0)["retained"]
 
 
 def builds(state: Path) -> int:
