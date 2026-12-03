@@ -3,6 +3,22 @@
 This file records user-visible Signetum releases. Earlier RepoSeal entries retain
 their original release history. Git and accepted change records retain reasoning.
 
+## 0.10.0 - 2026-12-03
+
+- `ready` prepares its checkout only when a check will run. A change whose
+  selected checks all inherit passing evidence, such as a documentation fixup,
+  passes without running the prepare command. A preparation failure now names
+  the shard, its command and the committed source instead of a removed
+  temporary directory.
+- A project can opt in to a prepared environment by declaring
+  `[validation.prepared_environment]` in `signetum.toml`. The environment is
+  keyed by the declared inputs, commands, tools and host platform, prepared
+  once, kept read-only and reused by later checks; commands receive it through
+  `{signetum.prepared_environment}`. A modified entry is refused rather than
+  used, and `maintenance cleanup --prepared [--keep N]` evicts old entries.
+  Projects without the table behave as before; the manifest schema change is
+  additive.
+
 ## 0.9.8 - 2026-11-26
 
 - The Skill recommends delivering what is ready, round by round, as a merge
