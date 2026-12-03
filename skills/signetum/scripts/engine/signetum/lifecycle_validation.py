@@ -265,7 +265,15 @@ def validate_workspace(
         if not idle:
             prepared = prepare()
             preparation = (
-                {"status": "prepared", "executed": list(prepared["executed"])}
+                {
+                    "status": "prepared",
+                    "executed": list(prepared["executed"]),
+                    **(
+                        {"prepared_environment": prepared["prepared_environment"]}
+                        if "prepared_environment" in prepared
+                        else {}
+                    ),
+                }
                 if prepared is not None
                 else {"status": "undeclared", "executed": []}
             )

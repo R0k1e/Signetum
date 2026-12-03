@@ -46,6 +46,8 @@ CONTRIBUTION_PATHS_FILE = "{signetum.contribution_paths_file}"
 """Replaced by a file listing the contribution paths since the base; empty likewise."""
 ADMISSION_BASE = "{signetum.admission_base}"
 """Replaced by the batch increment start; empty outside the batch gate."""
+PREPARED_ENVIRONMENT = "{signetum.prepared_environment}"
+"""Replaced by the root of the declared prepared environment for the current key."""
 COMMAND_PLACEHOLDERS = (
     PRIORITY_NODES_FILE,
     NODE_REPORT_FILE,
@@ -56,6 +58,7 @@ COMMAND_PLACEHOLDERS = (
     RATCHET_BASELINE,
     CONTRIBUTION_PATHS_FILE,
     ADMISSION_BASE,
+    PREPARED_ENVIRONMENT,
 )
 RATCHET_PLACEHOLDERS = (VALIDATION_WORKERS,)
 """A ratchet command measures two trees with the same worker cap and nothing else."""
@@ -409,6 +412,7 @@ __all__ = [
     "CONTRIBUTION_PATHS_FILE",
     "EVIDENCE_CLASSES",
     "NODE_REPORT_FILE",
+    "PREPARED_ENVIRONMENT",
     "PRIORITY_NODES_FILE",
     "RATCHET_BASELINE",
     "RATCHET_PLACEHOLDERS",

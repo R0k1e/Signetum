@@ -9,7 +9,7 @@ from signetum.profiles.catalog import validate_selection
 from signetum.resources.schemas import evidence_schema_digest as published_evidence_schema_digest
 from signetum.selection_contracts import SelectionProvider, repository_file
 from signetum.serialization import UnknownFieldsError, dataclass_from_mapping
-from signetum.validation import SCHEDULE_FILE, ValidationShard
+from signetum.validation import PREPARED_ENVIRONMENT, SCHEDULE_FILE, ValidationShard
 from signetum.validation import GateDeclaration as ValidationGate
 from signetum.validation import ToolDeclaration as ValidationTool
 
@@ -97,6 +97,46 @@ class ImpactConfiguration:
             raise ManifestError("impact.rules names must be unique")
 
 
+def _relative_paths(field_name: str, values: tuple[str, ...]) -> None:
+    if not values or len(values) != len(set(values)):
+        raise ManifestError(f"{field_name} must list unique paths")
+    for raw in values:
+        path = Path(raw)
+        if not raw or path.is_absolute() or ".." in path.parts or raw in {".", "./"}:
+            raise ManifestError(f"{field_name} must be repository-relative paths: {raw}")
+
+
+@dataclass(frozen=True, kw_only=True)
+class PreparedEnvironment:
+    """One reusable environment a prepare shard builds from declared committed inputs."""
+
+    shard: str
+    outputs: tuple[str, ...]
+    """Paths the shard must produce under {signetum.prepared_environment}."""
+    inputs: tuple[str, ...]
+    """Committed files or directories whose content determines the environment."""
+    tools: tuple[str, ...] = ()
+    """Declared validation tools whose identities determine the environment."""
+
+    def __post_init__(self) -> None:
+        _relative_paths("validation.prepared_environment.outputs", self.outputs)
+        _relative_paths("validation.prepared_environment.inputs", self.inputs)
+        if len(self.tools) != len(set(self.tools)):
+            raise ManifestError("validation.prepared_environment.tools must be unique")
+
+
+def _requires_closure(shards: dict[str, ValidationShard], name: str) -> set[str]:
+    closure: set[str] = set()
+    pending = [name]
+    while pending:
+        shard = shards.get(pending.pop())
+        for dependency in shard.requires if shard is not None else ():
+            if dependency not in closure:
+                closure.add(dependency)
+                pending.append(dependency)
+    return closure
+
+
 @dataclass(frozen=True, kw_only=True)
 class ValidationCommands:
     tools: tuple[ValidationTool, ...] = ()
@@ -105,6 +145,7 @@ class ValidationCommands:
     member_required: tuple[str, ...] = ()
     schedule_file: str = ""
     """Repository-relative scheduling weights, offered as {signetum.schedule_file}."""
+    prepared_environment: PreparedEnvironment | None = None
 
     def __post_init__(self) -> None:
         if not self.shards or len(self.shards) != len({item.name for item in self.shards}):
@@ -132,6 +173,43 @@ class ValidationCommands:
                 raise ManifestError(
                     f"validation.{origin} cannot depend on world state: {', '.join(blocking)}"
                 )
+        self._check_prepared_environment()
+
+    def _check_prepared_environment(self) -> None:
+        declaration = self.prepared_environment
+        users = [item.name for item in self.shards if PREPARED_ENVIRONMENT in item.command]
+        if declaration is None:
+            if users:
+                raise ManifestError(
+                    f"placeholder {PREPARED_ENVIRONMENT} requires validation.prepared_environment"
+                )
+            return
+        field_name = "validation.prepared_environment"
+        shards = {item.name: item for item in self.shards}
+        cached = shards.get(declaration.shard)
+        if cached is None or cached.evidence != "tree":
+            raise ManifestError(f"{field_name}.shard must name a declared tree shard")
+        prepare = next((item.shards for item in self.gates if item.name == "prepare"), ())
+        reached = set(prepare).union(*(_requires_closure(shards, name) for name in prepare))
+        if cached.name not in reached:
+            raise ManifestError(f"{field_name}.shard must run in the prepare gate: {cached.name}")
+        if PREPARED_ENVIRONMENT not in cached.command:
+            raise ManifestError(
+                f"{field_name}.shard must take {PREPARED_ENVIRONMENT} in its command: {cached.name}"
+            )
+        for name in users:
+            if name != cached.name and cached.name not in _requires_closure(shards, name):
+                raise ManifestError(
+                    f"{name} takes {PREPARED_ENVIRONMENT} but does not require {cached.name}"
+                )
+        unknown = sorted(set(declaration.tools) - {tool.name for tool in self.tools})
+        if unknown:
+            raise ManifestError(f"{field_name}.tools names undeclared tools: {', '.join(unknown)}")
+        ratchets = sorted(item.name for item in self.shards if item.ratchet_command)
+        if ratchets:
+            raise ManifestError(
+                f"{field_name} cannot be combined with ratchet commands: {', '.join(ratchets)}"
+            )
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -250,6 +328,7 @@ __all__ = [
     "ImpactRule",
     "ManifestBindings",
     "ManifestError",
+    "PreparedEnvironment",
     "ProfileSelection",
     "RepositoryBindings",
     "RepositoryManifest",

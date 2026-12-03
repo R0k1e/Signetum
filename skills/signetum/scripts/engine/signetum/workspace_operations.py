@@ -30,7 +30,8 @@ from signetum.preparation import PreparationResult, prepare_workspace
 from signetum.provenance import attested_base, members_and_plans
 from signetum.stacking import branch_tip, held_parent_tip, is_ancestor, stacked_parent
 from signetum.synchronization import recognize_sync
-from signetum.validation.repository import configured_validation
+from signetum.validation.prepared import PreparedEnvironments
+from signetum.validation.repository import RepositoryValidationAdapter, configured_validation
 from signetum.workspaces import (
     BatchAuthorization,
     BatchEngine,
@@ -61,6 +62,11 @@ def worktree_prepare(
         wt.run_tool,
         allow_merge=allow_merge,
         temporary=temporary,
+        resolve_prepared=lambda: PreparedEnvironments.declared(
+            repository,
+            load_manifest(repository / "signetum.toml"),
+            RepositoryValidationAdapter(repository).identify_tool,
+        ),
     )
     install_commit_check(repository)
     return result

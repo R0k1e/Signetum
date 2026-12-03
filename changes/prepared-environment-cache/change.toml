@@ -1,0 +1,111 @@
+[change]
+schema_version = 2
+id = "prepared-environment-cache"
+
+[change.source]
+kind = "human_direction"
+summary = "In a consumer repository on a GPU host every ready ran uv sync --locked into a fresh temporary checkout, creating a multi-GB environment, and pytest after it; a documentation-only change took more than twenty minutes and failed when the host proxy was down because uv revalidated a build dependency online. The manifest had no notion of preparation inputs or cached outputs, and the declared environment strips UV_PROJECT_ENVIRONMENT and VIRTUAL_ENV, so a project could not point at a shared environment either. The owner asked, as the second of two steps stacked on ready-skips-idle-preparation, for an opt-in, content-addressed and immutable prepared environment keyed by declared preparation inputs."
+
+[change.contract]
+version = 1
+approved_base = "f3708e45f1283658a18cbbeb23375dd5fa226b93" # pragma: allowlist secret
+
+[[change.contract.requirements]]
+id = "DECLARE-001"
+outcome = "signetum.toml may declare one [validation.prepared_environment] table naming the prepare shard that produces it (shard), the paths that shard must produce under the environment (outputs), the committed paths that determine them (inputs) and the declared validation tools whose identities determine them (tools). Configuration refuses an undeclared, world or non-prepare shard, a cached shard whose command does not take {signetum.prepared_environment}, a shard that takes it without requiring the cached shard, a ratchet command beside the declaration, unknown tools and non-relative or duplicate paths. Without the table {signetum.prepared_environment} is refused and every project behaves exactly as before."
+acceptance = [
+    "Each refusal names the offending field; a manifest without the table loads and validates as before.",
+    "Existing preparation, ready and lifecycle scenarios pass unchanged.",
+]
+
+[[change.contract.requirements]]
+id = "KEY-002"
+outcome = "The environment key is a sha256 over a versioned document of the declared input contents read from the Git index of the prepared checkout (its committed tree when clean, the staged resolution in a merge), every submodule gitlink there, the command digests of the cached shard and every shard it transitively requires, the declared outputs, the identities of the declared tools observed by the same code that observes evidence tool identities, and the host platform system and machine. A declared input absent from that source is refused."
+acceptance = ["Changing a declared input's committed content changes the key and prepares again; an unrelated committed path keeps the key."]
+
+[[change.contract.requirements]]
+id = "STORE-003"
+outcome = "Entries live under the Git common directory at signetum/prepared/<key>. On a miss the cached shard runs once under a per-key lock with {signetum.prepared_environment} naming the entry's root, the declared outputs must exist, the root is made read-only, and the entry is published by atomically renaming its manifest into place only after all of that succeeded; a failure removes the unpublished entry and is never reused. Concurrent preparations of one key prepare once: the others wait for the lock and reuse the published entry."
+acceptance = [
+    "Two concurrent readies of members with one key run the cached command once and both pass.",
+    "A failing cached command leaves no published entry and the next ready runs it again.",
+]
+
+[[change.contract.requirements]]
+id = "USE-004"
+outcome = "Wherever the cached shard would run, in preparation or a gate, a published entry for the current key is reused instead of executing it, and commands receive the entry's root only through {signetum.prepared_environment}; Signetum still strips UV_PROJECT_ENVIRONMENT and VIRTUAL_ENV and sets no environment variable. A shard that takes the placeholder holds the entry shared for its run and refuses when no published entry exists for its key, naming worktree-prepare."
+acceptance = ["A second ready of an unchanged key does not run the cached command again (observed through a counter in the fixture's declared command) and its checks receive the entry's root."]
+
+[[change.contract.requirements]]
+id = "VERIFY-005"
+outcome = "A published entry records a digest of its root's file list with each entry's type, permissions, size, modification time and link target, and every use verifies it first. A mismatch refuses loudly, naming the entry, its key and maintenance cleanup --prepared, instead of using or silently rebuilding it. The documented limit: verification does not read file contents, so a rewrite that keeps size and modification time, or a writer that ignores permissions such as root, is not detected."
+acceptance = ["After a check writes into the entry's root, the next use refuses and names the cleanup; after that cleanup the next ready prepares again."]
+
+[[change.contract.requirements]]
+id = "EVIDENCE-006"
+outcome = "The member receipt's shard details record the environment key for the cached shard, with whether it was reused, and for each shard that took the placeholder; the ready and preparation results report it."
+acceptance = ["The ready receipt names the key of the entry its checks used."]
+
+[[change.contract.requirements]]
+id = "EVICT-007"
+outcome = "maintenance cleanup --prepared [--keep N] removes entries that fail verification and the least recently used entries beyond N (default 2); it never removes an entry held by a running preparation or check, and reports what it removed and retained."
+acceptance = ["Cleanup keeps the N most recently used entries, removes older ones and keeps an entry held by another process."]
+
+[[change.contract.requirements]]
+id = "DOC-008"
+outcome = "The validation architecture, repository bindings guide, schema description and the Skill's adoption validation-speed section document the declaration, key, placeholder, immutability, verification limits and eviction, and the isolation rule: anything preparation reads that is not declared is the project's responsibility, and the detached checkout still exposes missing committed files. They tell uv adopters that editable installs record absolute paths into the per-run checkout, so the cached environment must not contain one: install with --no-install-project or --no-install-package and run with uv run --no-sync and the package path on PYTHONPATH."
+acceptance = ["Current instructions agree with the observed behavior; historical authorities remain unchanged."]
+
+[change.contract.autonomy]
+allowed = [
+    "Extend the manifest, validation placeholder, repository adapter, preparation and maintenance owners and add one prepared-environment owner module under the validation package.",
+    "Add functional tests through ready, worktree-prepare and maintenance cleanup with throwaway repositories and fixture commands, and pure manifest refusal cases.",
+    "Add PREPARE-CACHE-001 through this change's decision and reconcile current architecture, guides, schema and Skill references.",
+    "Synchronize from the parent member through maintenance workspace-sync and run focused tests and ready.",
+]
+requires_confirmation = [
+    "Changing the evidence schema or identity, letting batch or final gates inherit, rewriting files inside a prepared environment, setting environment variables for commands, integrating a batch, publishing or delivering.",
+]
+
+[[change.contract.decisions]]
+id = "prepared-environment-cache/content-addressed-preparation"
+change_id = "prepared-environment-cache"
+parents = ["ready-skips-idle-preparation/selection-before-preparation"]
+authority = "changes/prepared-environment-cache/change.toml#decisions/prepared-environment-cache/content-addressed-preparation"
+reason = "A detached checkout per ready isolates checks from uncommitted state, but recreating a multi-GB environment in each one costs minutes and network access that no check needs when the inputs that determine the environment are unchanged. A content-addressed entry keyed by those committed inputs, the commands that build it, the tools that run them and the platform keeps the isolation claim: a different input gives a different entry, and the detached checkout still exposes missing committed files. Inputs the project does not declare remain its responsibility, which the documentation states. The entry is exposed only through a whole-argument placeholder so commands opt in visibly; restoring the stripped environment variables would let a foreign environment leak into every command. The entry's path is fixed because tools record absolute paths in what they build, such as script shebangs in a virtual environment, so a directory rename after population would break it; publication is the atomic rename of its manifest instead. Entries are made read-only and verified against a cheap metadata digest before every use, so a check that writes into the environment fails loudly rather than contaminating later runs; reading every file's content on each use was rejected as too costly for multi-GB environments. Ratchet commands measure two trees and cannot yet name a prepared environment, so the two are refused together until a change defines that."
+
+[[change.contract.decisions.clauses]]
+id = "prepared-environment-cache/prepared-environment"
+change_id = "prepared-environment-cache"
+action = "add"
+expected = [{ id = "PREPARE-CACHE-001", version = 0 }]
+reason = "Reuse successful immutable preparation across checkouts by content address."
+authority = "changes/prepared-environment-cache/change.toml#decisions/prepared-environment-cache/content-addressed-preparation"
+
+[[change.contract.decisions.clauses.updates]]
+id = "PREPARE-CACHE-001"
+version = 1
+topic = "validation-efficiency"
+scope = ["Repository configuration", "Repository validation and evidence", "Local maintenance"]
+statement = "A repository may declare one prepared environment: the prepare shard producing it, its outputs, the committed inputs and the tools determining it. Its key is a sha256 over those inputs read from Git, every submodule gitlink, the command digests of that shard and its requires closure, the outputs, the declared tool identities and the host platform. Entries live under the Git common directory, are populated once per key under a lock with the placeholder naming their fixed root, made read-only and published by atomically renaming their manifest after success; failures are never kept. Wherever the shard would run, a published entry is reused instead, and commands receive it only through the whole-argument {signetum.prepared_environment}. Each use verifies a metadata digest of the entry and refuses on mismatch. Receipt shard details record the key. maintenance cleanup --prepared removes entries failing verification and least recently used entries beyond a bound, never one in use. Undeclared inputs are the project's responsibility. Without the declaration preparation is unchanged."
+rationale = "Content addressing keeps isolation while removing repeated environment construction, and read-only entries with verification keep a reused environment from carrying one run's writes into another."
+
+[[change.execution.steps]]
+id = "STEP-001"
+requirements = ["DECLARE-001", "KEY-002", "STORE-003", "USE-004", "VERIFY-005", "EVIDENCE-006"]
+action = "Add the declaration and placeholder to the manifest and graph contracts, a prepared-environment owner for key, store, lock, publication and verification, and use it from preparation and the repository adapter."
+
+[[change.execution.steps]]
+id = "STEP-002"
+requirements = ["EVICT-007"]
+action = "Add the prepared selector to maintenance cleanup with least-recently-used pruning that skips held entries."
+
+[[change.execution.steps]]
+id = "STEP-003"
+requirements = ["DECLARE-001", "KEY-002", "STORE-003", "USE-004", "VERIFY-005", "EVIDENCE-006", "EVICT-007", "DOC-008"]
+action = "Add functional tests through ready, preparation and cleanup and manifest refusals, reconcile current documentation and the schema, then run ready."
+
+[change.approval]
+actor = "R0k1e"
+recorded_at = 2026-12-03
+statement = "The owner approved making ready skip preparation when no check runs and reuse a content-addressed, immutable prepared environment keyed by declared preparation inputs."

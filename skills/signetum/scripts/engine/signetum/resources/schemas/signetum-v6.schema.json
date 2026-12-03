@@ -235,6 +235,32 @@
           "type": "string",
           "minLength": 1
         },
+        "prepared_environment": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "shard",
+            "outputs",
+            "inputs"
+          ],
+          "properties": {
+            "shard": {
+              "type": "string",
+              "minLength": 1
+            },
+            "outputs": {
+              "$ref": "#/$defs/uniqueStrings",
+              "minItems": 1
+            },
+            "inputs": {
+              "$ref": "#/$defs/uniqueStrings",
+              "minItems": 1
+            },
+            "tools": {
+              "$ref": "#/$defs/uniqueStrings"
+            }
+          }
+        },
         "tools": {
           "type": "array",
           "items": {
