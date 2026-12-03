@@ -1,0 +1,92 @@
+[change]
+schema_version = 2
+id = "detached-checkout-leftovers"
+
+[change.source]
+kind = "human_direction"
+summary = "On a consumer repository on 2026-12-03, six linked worktrees created with git worktree add --detach to pin source snapshots were invisible to maintenance leftovers, and maintenance workspace-abandon refused each of them because it names no registered workspace. They had to be removed with raw git worktree remove, two of them with --force because they contained submodules. Detached linked worktrees therefore had neither leftover accounting nor a sanctioned removal."
+
+[change.contract]
+version = 1
+approved_base = "f1fca92ca8e08e76c6ebc36dbe5dc83f34717ecd" # pragma: allowlist secret
+
+[[change.contract.requirements]]
+id = "LIST-001"
+outcome = "maintenance leftovers lists, read-only, every linked worktree that Signetum does not register. A detached linked worktree appears as detached_checkout, and a temporary detached checkout that ready or batch selection creates appears as operation_checkout with a note that its operation removes it. Every checkout row carries its path, HEAD commit, whether that commit is reachable from a branch, tag or remote-tracking ref other than the checkout's own branch, whether the tree is clean including populated submodules, a warning when the commit is unreachable, and the exact removal command. Existing branch rows keep their kinds and fields."
+acceptance = [
+    "A clean detached linked worktree is listed as detached_checkout with its path, HEAD, reachable true, clean true and a workspace-abandon command naming that HEAD.",
+    "A detached linked worktree with an uncommitted change is listed as not clean.",
+    "A detached linked worktree whose populated submodule has untracked content is listed as not clean.",
+    "A detached linked worktree on a commit no branch, tag or remote-tracking ref reaches is listed with reachable false and a warning.",
+    "Registered workspaces and the primary checkout are not listed; existing unregistered branch checkouts and loose branches are still listed.",
+]
+
+[[change.contract.requirements]]
+id = "ABANDON-002"
+outcome = "maintenance workspace-abandon also removes a detached linked worktree, under the same authorization as any other checkout: the exact current HEAD the owner confirmed, --actor, --source and --reason. It refuses the primary checkout, a different HEAD, an open Git operation, a locked worktree, an active runtime inside it and uncommitted work including in populated submodules unless --discard is given; --discard never discards staged work, in the checkout or a submodule. It refuses whenever a populated submodule holds commits on its HEAD, local branches or stash that are reachable neither from the commit the superproject records nor from the submodule's remote-tracking refs or tags. After these checks it removes the worktree through Git, forcing only past the submodule restriction or the confirmed discard, and writes a retirement record with the path, HEAD, reachability, reason and authorization. An unreachable HEAD is removed under the confirmation and the result and record carry a warning."
+acceptance = [
+    "Removal with a different HEAD than the checkout's current one is refused and the checkout stays.",
+    "A dirty detached checkout is refused without --discard and removed with it; a staged change is refused even with --discard.",
+    "A clean detached checkout containing a populated submodule is removed with the confirmed HEAD; one whose submodule holds an unreachable local commit is refused.",
+    "Successful removal leaves no worktree registration or directory and a retirement record with the HEAD, reason and authorization; an unreachable HEAD is reported with a warning.",
+]
+
+[[change.contract.requirements]]
+id = "GUARD-003"
+outcome = "The command guard keeps refusing ad-hoc git worktree add --detach as direct workspace creation; its existing rule already covers it, and its evidence names the detached form."
+acceptance = ["The guard's functional table refuses git worktree add --detach <path> <commit> as direct-workspace-creation."]
+
+[[change.contract.requirements]]
+id = "DOC-004"
+outcome = "The validation and delivery architecture, the Skill, its delivery and recovery reference, the maintenance command help and the Unreleased changelog describe detached leftovers and their confirmed removal."
+acceptance = ["Current instructions agree with the observed behavior; historical authorities remain unchanged."]
+
+[change.contract.autonomy]
+allowed = [
+    "Extend the workspace operation, workspace listing and maintenance CLI owners and the existing workspace operation and guard tests with throwaway repositories.",
+    "Amend WORKSPACE-ABANDON-001 through this change's decision and reconcile the architecture, Skill, references and changelog.",
+    "Run focused tests and ready in this member.",
+]
+requires_confirmation = [
+    "Batch admission, final, delivery, pushing, tagging or publishing a release.",
+    "Removing any real checkout or branch outside test fixtures.",
+]
+
+[[change.contract.decisions]]
+id = "detached-checkout-leftovers/detached-checkouts-are-abandoned"
+change_id = "detached-checkout-leftovers"
+parents = ["abandon-clears-pending/owner"]
+authority = "changes/detached-checkout-leftovers/change.toml#decisions/detached-checkout-leftovers/detached-checkouts-are-abandoned"
+reason = "A detached linked worktree is a checkout created outside Signetum like an unregistered branch checkout, and the guard already refuses raw git worktree remove for it, so it needs the same confirmed, recorded removal. Extending workspace-abandon keeps one operation for removing a checkout under the owner's confirmation of its exact tip; a sibling operation would duplicate the same authorization contract. A detached checkout has no branch, so abandonment deletes no ref and does not redirect a delivered or contained HEAD to cleanup: the HEAD stays reachable through its refs, and when it is not the confirmation covers it and the record keeps its commit id. Git refuses to remove a worktree with submodules without --force, which also discards; Signetum therefore proves cleanliness and the absence of unreachable submodule commits itself before forcing. Signetum's own temporary checkouts are listed distinctly so that a running ready is not mistaken for a leftover. Reopen if detached checkouts should be removed without confirmation when their HEAD is delivered."
+
+[[change.contract.decisions.clauses]]
+id = "detached-checkout-leftovers/clauses"
+change_id = "detached-checkout-leftovers"
+action = "amend"
+expected = [{ id = "WORKSPACE-ABANDON-001", version = 4 }]
+authority = "changes/detached-checkout-leftovers/change.toml#decisions/detached-checkout-leftovers/detached-checkouts-are-abandoned"
+reason = "Detached linked worktrees get leftover accounting and the confirmed removal."
+
+[[change.contract.decisions.clauses.updates]]
+id = "WORKSPACE-ABANDON-001"
+version = 5
+topic = "workspace-retirement"
+scope = ["Workspace abandonment"]
+statement = "maintenance workspace-abandon removes a checkout, registered as a workspace or not, that proves neither delivered nor contained, or a detached linked worktree, and maintenance branch-abandon removes a local branch without a checkout that the delivery branch does not contain, only when given the exact current tip the owner confirmed, the owner's identity, the confirmation source and a reason; the retirement record keeps them with the tip and the summaries of the pending operation records the removal retired. An Agent may run either itself, citing in --source where the owner confirmed that tip; it never infers a confirmation. workspace-abandon takes the repository from the named checkout. maintenance leftovers lists such checkouts, including detached ones with their reachability and cleanliness, and such branches read-only. Removal refuses the delivery branch and checkout, the primary checkout, locked worktrees, other open Git operations and staged changes, and discards other uncommitted work only with --discard. A detached checkout with populated submodules is removed only when its submodules hold no uncommitted work, unless discarded, and no commit unreachable from the recorded commit, their remote-tracking refs or tags. With --discard, workspace-abandon aborts an open merge itself after checking the confirmed tip. These are the only removals for undelivered work; batch-discard is removed."
+rationale = "Every checkout the guard keeps agents from removing with raw Git has one confirmed, recorded removal."
+
+[[change.execution.steps]]
+id = "STEP-001"
+requirements = ["LIST-001", "ABANDON-002", "GUARD-003"]
+action = "List linked worktrees from Git in the workspace listing, classify detached and operation checkouts in leftovers, remove a detached checkout in workspace-abandon after its own cleanliness and submodule checks, and extend the workspace operation and guard tests."
+
+[[change.execution.steps]]
+id = "STEP-002"
+requirements = ["DOC-004"]
+action = "Reconcile the architecture, Skill, delivery and recovery reference, maintenance help and changelog, then run ready."
+
+[change.approval]
+actor = "R0k1e"
+recorded_at = 2026-12-03
+statement = "The owner approved adding detached linked worktrees to maintenance leftovers and giving them a confirmed removal path."
+source = "coordinating session 2026-12-03: owner approved adding detached-checkout leftovers and their sanctioned removal"
