@@ -30,7 +30,8 @@ from signetum.preparation import PreparationResult, prepare_workspace
 from signetum.provenance import attested_base, members_and_plans
 from signetum.stacking import branch_tip, held_parent_tip, is_ancestor, stacked_parent
 from signetum.synchronization import recognize_sync
-from signetum.validation.repository import configured_validation
+from signetum.validation.prepared import PreparedEnvironments
+from signetum.validation.repository import RepositoryValidationAdapter, configured_validation
 from signetum.workspaces import (
     BatchAuthorization,
     BatchEngine,
@@ -51,12 +52,21 @@ from signetum.workspaces import (
 )
 
 
-def worktree_prepare(repository: Path, *, allow_merge: bool = False) -> PreparationResult:
+def worktree_prepare(
+    repository: Path, *, allow_merge: bool = False, temporary: str | None = None
+) -> PreparationResult:
+    """Prepare a worktree; ``temporary`` names the operation that removes it afterwards."""
     result = prepare_workspace(
         repository,
         lambda: configured_validation(load_manifest(repository / "signetum.toml"))[0],
         wt.run_tool,
         allow_merge=allow_merge,
+        temporary=temporary,
+        resolve_prepared=lambda: PreparedEnvironments.declared(
+            repository,
+            load_manifest(repository / "signetum.toml"),
+            RepositoryValidationAdapter(repository).identify_tool,
+        ),
     )
     install_commit_check(repository)
     return result

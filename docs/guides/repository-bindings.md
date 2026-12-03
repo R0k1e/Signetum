@@ -60,6 +60,7 @@ command = ["./scripts/test", "--priority-nodes", "{signetum.priority_nodes_file}
 | `{signetum.ratchet_baseline}` | Latest workspace-sync source, otherwise that base |
 | `{signetum.contribution_paths_file}` | Path to `{"schema_version": 1, "paths": [...]}`, the member's own repository-relative paths |
 | `{signetum.admission_base}` | Batch increment start commit |
+| `{signetum.prepared_environment}` | Absolute root of the declared prepared environment for the current key |
 
 The last four values exist only in member and batch gates, and
 `{signetum.admission_base}` only in a batch gate. Elsewhere, such as final,
@@ -67,7 +68,10 @@ The last four values exist only in member and batch gates, and
 explicit empty argument: there is no range, so validate everything. A
 `{signetum.schedule_file}` without the `[validation] schedule_file` setting, any
 other `{signetum.*}` argument, a placeholder inside a larger argument, or one in
-`findings_command` is a configuration error. `ratchet_command` accepts only
+`findings_command` is a configuration error. `{signetum.prepared_environment}`
+requires `[validation.prepared_environment]`; only its shard and shards that
+require it may take it (see the Skill's adoption guide for the declaration).
+`ratchet_command` accepts only
 `{signetum.validation_workers}`, since it measures two trees the same way. Entries are the runner's own stable ids: node ids,
 or a file or directory path for a stage that never collected.
 

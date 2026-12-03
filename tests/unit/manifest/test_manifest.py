@@ -273,3 +273,79 @@ def test_an_order_only_prerequisite_must_be_declared(tmp_path: Path) -> None:
     )
     with pytest.raises(ManifestError, match="undeclared"):
         load_manifest(_shards_manifest(tmp_path, shards))
+
+
+_PREPARED_DECLARATION = (
+    '[validation.prepared_environment]\nshard = "repo:env"\noutputs = [".venv"]\n'
+    'inputs = ["uv.lock"]\n'
+)
+_PREPARED_SHARDS = (
+    '[[validation.shards]]\nname = "repo:env"\n'
+    'command = ["build", "{signetum.prepared_environment}"]\n'
+    '[[validation.shards]]\nname = "repo:member"\nrequires = ["repo:env"]\n'
+    'command = ["run", "{signetum.prepared_environment}"]\n'
+    '[[validation.gates]]\nname = "prepare"\nshards = ["repo:env"]\n'
+)
+
+
+@pytest.mark.parametrize(
+    ("declaration", "shards", "message"),
+    [
+        (_PREPARED_DECLARATION, _PREPARED_SHARDS, None),
+        ("", _PREPARED_SHARDS, "requires validation.prepared_environment"),
+        (
+            _PREPARED_DECLARATION.replace('"repo:env"', '"repo:absent"'),
+            _PREPARED_SHARDS,
+            "declared tree shard",
+        ),
+        (
+            _PREPARED_DECLARATION,
+            _PREPARED_SHARDS.replace('shards = ["repo:env"]', 'shards = ["repo:member"]'),
+            None,
+        ),
+        (
+            _PREPARED_DECLARATION,
+            _PREPARED_SHARDS.replace(
+                '[[validation.gates]]\nname = "prepare"\nshards = ["repo:env"]\n', ""
+            ),
+            "prepare gate",
+        ),
+        (
+            _PREPARED_DECLARATION,
+            _PREPARED_SHARDS.replace('["build", "{signetum.prepared_environment}"]', '["build"]'),
+            "must take",
+        ),
+        (
+            _PREPARED_DECLARATION,
+            _PREPARED_SHARDS.replace('requires = ["repo:env"]\n', ""),
+            "does not require",
+        ),
+        (_PREPARED_DECLARATION + 'tools = ["uv"]\n', _PREPARED_SHARDS, "undeclared tools"),
+        (
+            _PREPARED_DECLARATION,
+            _PREPARED_SHARDS + '[[validation.shards]]\nname = "repo:lint"\ncommand = ["true"]\n'
+            'ratchet_command = ["measure"]\n',
+            "ratchet",
+        ),
+        (
+            _PREPARED_DECLARATION.replace('["uv.lock"]', '["/etc/uv.lock"]'),
+            _PREPARED_SHARDS,
+            "repository-relative",
+        ),
+        (
+            _PREPARED_DECLARATION.replace('[".venv"]', '[".venv", ".venv"]'),
+            _PREPARED_SHARDS,
+            "unique",
+        ),
+    ],
+)
+def test_a_prepared_environment_is_declared_completely_or_refused(
+    tmp_path: Path, declaration: str, shards: str, message: str | None
+) -> None:
+    path = _shards_manifest(tmp_path, declaration + shards)
+    if message is None:
+        declared = load_manifest(path).validation.prepared_environment
+        assert declared is not None and declared.shard == "repo:env"
+    else:
+        with pytest.raises(ManifestError, match=message):
+            load_manifest(path)

@@ -24,6 +24,7 @@ from signetum.validation import (
     BASE,
     CONTRIBUTION_PATHS_FILE,
     NODE_REPORT_FILE,
+    PREPARED_ENVIRONMENT,
     PRIORITY_NODES_FILE,
     RATCHET_BASELINE,
     RECOVERY_REPORT_FILE,
@@ -44,6 +45,7 @@ from signetum.validation.execution import (
     execute_diagnostic_gate,
     execute_gate,
 )
+from signetum.validation.prepared import PreparedEnvironments
 from signetum.validation.process import run_command
 from signetum.validation.ratchet import member_values, run_ratchet
 from signetum.validation.receipt_store import ReceiptStore
@@ -68,6 +70,16 @@ class RepositoryValidationAdapter:
         self.admission_base = admission_base
         self.observed_tools: dict[str, str] = {}
         self._member_values: dict[str, str] | None = None
+        self._prepared: tuple[PreparedEnvironments | None] | None = None
+
+    def prepared_environment(self) -> PreparedEnvironments | None:
+        """The checkout's declared prepared environment, resolved once per adapter."""
+        if self._prepared is None:
+            manifest = load_manifest(self.repository / "signetum.toml")
+            self._prepared = (
+                PreparedEnvironments.declared(self.repository, manifest, self.identify_tool),
+            )
+        return self._prepared[0]
 
     def member_values(self) -> dict[str, str]:
         """Range values for member and batch shards, observed once per gate; else empty."""
@@ -204,9 +216,57 @@ class RepositoryValidationAdapter:
         values: dict[str, str],
         priority_nodes: tuple[str, ...] = (),
     ) -> ShardExecution:
+        """Run a shard; the cached prepare shard reuses or publishes its environment.
+
+        Configuration lets only the cached shard and shards requiring it take the
+        placeholder, so any other shard runs without reading the declaration.
+        """
+        if PREPARED_ENVIRONMENT not in shard.command:
+            return self._execute(shard, scratch, workers, values, priority_nodes)
+        prepared = self.prepared_environment()
+        if prepared is None:
+            raise ValidationInfrastructureError(
+                f"{shard.name} takes {PREPARED_ENVIRONMENT} without a declared environment"
+            )
+        if shard.name == prepared.shard:
+            attempts: list[ShardExecution] = []
+
+            def populate(root: Path) -> None:
+                attempts.append(
+                    self._execute(shard, scratch, workers, values, priority_nodes, root)
+                )
+                if not attempts[-1].succeeded:
+                    raise _PopulationFailed
+
+            try:
+                outcome = prepared.provide(populate)
+            except _PopulationFailed:
+                return attempts[-1]
+            execution = attempts[-1] if attempts else ShardExecution(True)
+            return replace(
+                execution, details={**execution.details, "prepared_environment": outcome}
+            )
+        with prepared.held() as root:
+            execution = self._execute(shard, scratch, workers, values, priority_nodes, root)
+        return replace(
+            execution,
+            details={**execution.details, "prepared_environment": {"key": prepared.key()}},
+        )
+
+    def _execute(
+        self,
+        shard: ValidationShard,
+        scratch: Path,
+        workers: int,
+        values: dict[str, str],
+        priority_nodes: tuple[str, ...] = (),
+        prepared_root: Path | None = None,
+    ) -> ShardExecution:
         report = scratch / "recovered.json"
         nodes = scratch / "nodes.json"
-        command = self._command(shard.command, scratch, workers, values, priority_nodes)
+        command = self._command(
+            shard.command, scratch, workers, values, priority_nodes, prepared_root
+        )
         try:
             _require_executable(command)
             completed = run_command(
@@ -240,6 +300,7 @@ class RepositoryValidationAdapter:
         workers: int,
         values: dict[str, str],
         priority_nodes: tuple[str, ...],
+        prepared_root: Path | None = None,
     ) -> tuple[str, ...]:
         """Substitute the declared engine values; files are created only when declared."""
 
@@ -270,6 +331,7 @@ class RepositoryValidationAdapter:
                 RATCHET_BASELINE: values.get("ratchet_baseline", ""),
                 CONTRIBUTION_PATHS_FILE: contribution,
                 ADMISSION_BASE: self.admission_base or "",
+                PREPARED_ENVIRONMENT: str(prepared_root) if prepared_root else "",
             },
         )
 
@@ -299,6 +361,10 @@ class RepositoryValidationAdapter:
             return parse_findings(completed.stdout)
         except FindingsError as error:
             raise ValidationExecutionError(f"{shard.name}: {error}") from error
+
+
+class _PopulationFailed(Exception):
+    """The cached prepare shard failed; its unpublished environment is discarded."""
 
 
 def _require_executable(command: tuple[str, ...]) -> None:
