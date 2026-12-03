@@ -1109,9 +1109,11 @@ def test_leftovers_lists_and_removes_only_confirmed_outside_work(repository, mon
     assert maintenance.main(["leftovers"]) == 0
 
     listed = json.loads(capsys.readouterr().out)["leftovers"]
-    assert {(item["kind"], item["branch"]) for item in listed} == {
+    assert {(item["kind"], item.get("branch", item.get("worktree"))) for item in listed} == {
         ("unregistered_checkout", "spike/outside"),
         ("branch_without_checkout", "change/loose"),
+        # Its branch is no longer checked out there, so Signetum no longer manages it.
+        ("detached_checkout", str(loose)),
     }
     assert all(item["tip"] in item["remove"] for item in listed)
     with pytest.raises(AdmissionError, match="confirmed tip"):
@@ -1128,9 +1130,161 @@ def test_leftovers_lists_and_removes_only_confirmed_outside_work(repository, mon
     assert retirement["tip"] == loose_tip and retirement["outcome"] == "abandoned"
     assert retirement["authorization"]["source"] == "Owner chat 2026-11-08"
     assert not outside.exists() and abandoned["tip"] == outside_tip
+    detached = ops.workspace_abandon(root, loose, loose_tip, **owner)
+    assert not loose.exists() and detached["reachable"] is False
     capsys.readouterr()
     assert maintenance.main(["leftovers"]) == 0
     assert json.loads(capsys.readouterr().out)["leftovers"] == []
+
+
+def _detached(root, name, commit):
+    path = root.parent / name
+    git_output(root, "worktree", "add", "--detach", str(path), commit)
+    return path.resolve()
+
+
+def _leftovers(root, monkeypatch, capsys):
+    monkeypatch.chdir(root)
+    capsys.readouterr()
+    assert maintenance.main(["leftovers"]) == 0
+    listed = json.loads(capsys.readouterr().out)["leftovers"]
+    return {Path(item["worktree"]): item for item in listed if "worktree" in item}
+
+
+def _abandon_detached(root, checkout, tip, **extra):
+    return ops.workspace_abandon(
+        root,
+        checkout,
+        tip,
+        actor="Owner",
+        source="Owner chat 2026-12-03",
+        reason="Source snapshot no longer needed.",
+        **extra,
+    )
+
+
+def _with_submodule(root, tmp_path):
+    library = tmp_path / "library"
+    library.mkdir()
+    git_output(library, "init", "-b", "main")
+    git_output(library, "config", "user.name", "Library")
+    git_output(library, "config", "user.email", "library@example.invalid")
+    commit_file(library, "library.txt")
+    allow = ("-c", "protocol.file.allow=always")
+    git_output(root, *allow, "submodule", "add", str(library), "library")
+    git_output(root, "commit", "-m", "add library")
+    return git_output(root, "rev-parse", "HEAD")
+
+
+def _populate(checkout):
+    git_output(checkout, "-c", "protocol.file.allow=always", "submodule", "update", "--init")
+    library = checkout / "library"
+    git_output(library, "config", "user.name", "Library")
+    git_output(library, "config", "user.email", "library@example.invalid")
+    return library
+
+
+def test_leftovers_lists_detached_checkouts_with_reachability_and_cleanliness(
+    repository, monkeypatch, capsys
+):
+    root, _ = repository
+    base = git_output(root, "rev-parse", "HEAD")
+    clean = _detached(root, "snapshot-clean", base)
+    dirty = _detached(root, "snapshot-dirty", base)
+    (dirty / "notes.txt").write_text("uncommitted")
+    moved = _detached(root, "snapshot-moved", base)
+    experiment = commit_file(moved, "experiment.txt")
+    temporary = _detached(root, "signetum-ready-fixture/tree", base)
+    opened(root, "plan/registered")
+
+    rows = _leftovers(root, monkeypatch, capsys)
+
+    assert set(rows) == {clean, dirty, moved, temporary}
+    snapshot = rows[clean]
+    assert (snapshot["kind"], snapshot["tip"]) == ("detached_checkout", base)
+    assert snapshot["reachable"] is True and snapshot["clean"] is True
+    assert "warning" not in snapshot
+    assert snapshot["remove"].startswith(f"maintenance workspace-abandon {clean} {base} ")
+    assert rows[dirty]["clean"] is False and rows[dirty]["state"] == "dirty"
+    assert rows[moved]["tip"] == experiment
+    assert rows[moved]["reachable"] is False and rows[moved]["warning"]
+    assert rows[moved]["clean"] is True
+    assert rows[temporary]["kind"] == "operation_checkout" and rows[temporary]["note"]
+
+
+def test_detached_checkout_abandonment_requires_the_confirmed_head(repository, monkeypatch, capsys):
+    root, _ = repository
+    base = git_output(root, "rev-parse", "HEAD")
+    snapshot = _detached(root, "snapshot", base)
+    experiment = commit_file(snapshot, "experiment.txt")
+
+    with pytest.raises(AdmissionError, match="confirmed tip"):
+        _abandon_detached(root, snapshot, base)
+    (snapshot / "notes.txt").write_text("uncommitted")
+    with pytest.raises(AdmissionError, match="dirty"):
+        _abandon_detached(root, snapshot, experiment)
+    git_output(snapshot, "add", "notes.txt")
+    with pytest.raises(AdmissionError, match="staged"):
+        _abandon_detached(root, snapshot, experiment, discard=True)
+    git_output(snapshot, "rm", "--cached", "--quiet", "notes.txt")
+    assert snapshot.exists()
+
+    unrelated = root.parent / "unrelated"
+    unrelated.mkdir()
+    git_output(unrelated, "init", "-b", "main")
+    monkeypatch.chdir(unrelated)
+    capsys.readouterr()
+    arguments = ["workspace-abandon", str(snapshot), experiment, "--discard"]
+    arguments += ["--actor", "Owner", "--source", "Owner chat 2026-12-03"]
+    arguments += ["--reason", "Source snapshot no longer needed."]
+    assert maintenance.main(arguments) == 0
+
+    result = json.loads(capsys.readouterr().out)
+    assert result["outcome"] == "abandoned" and result["tip"] == experiment
+    assert result["reachable"] is False and result["warning"]
+    assert not snapshot.exists()
+    assert str(snapshot) not in git_output(root, "worktree", "list", "--porcelain")
+    retirement = json.loads(Path(str(result["retirement"])).read_text())
+    assert retirement["kind"] == "detached_checkout" and retirement["branch"] is None
+    assert retirement["tip"] == experiment and retirement["worktree"] == str(snapshot)
+    assert retirement["reachable"] is False and retirement["warning"]
+    assert retirement["reason"] == "Source snapshot no longer needed."
+    assert retirement["authorization"]["actor"] == "Owner"
+    assert retirement["authorization"]["source"] == "Owner chat 2026-12-03"
+    # The commit stays recoverable by the id the record keeps while Git retains it.
+    assert git_output(root, "cat-file", "-t", experiment) == "commit"
+
+
+def test_detached_checkout_with_submodules_is_removed_only_without_unkept_work(
+    repository, tmp_path, monkeypatch, capsys
+):
+    root, _ = repository
+    head = _with_submodule(root, tmp_path)
+    snapshot = _detached(root, "snapshot-library", head)
+    library = _populate(snapshot)
+
+    assert _leftovers(root, monkeypatch, capsys)[snapshot]["clean"] is True
+    (library / "scratch.txt").write_text("untracked inside the submodule")
+    assert _leftovers(root, monkeypatch, capsys)[snapshot]["state"] == "dirty"
+    with pytest.raises(AdmissionError, match="dirty"):
+        _abandon_detached(root, snapshot, head)
+    (library / "scratch.txt").unlink()
+    commit_file(library, "local.txt")
+    git_output(library, "branch", "local-work")
+    git_output(library, "checkout", "--quiet", "--detach", "HEAD~1")
+    assert _leftovers(root, monkeypatch, capsys)[snapshot]["state"] == "submodule_commits"
+    with pytest.raises(AdmissionError, match="submodule_commits"):
+        _abandon_detached(root, snapshot, head, discard=True)
+    assert snapshot.exists()
+    git_output(library, "branch", "-D", "local-work")
+
+    result = _abandon_detached(root, snapshot, head)
+
+    assert result["reachable"] is True and "warning" not in result
+    assert not snapshot.exists()
+    assert str(snapshot) not in git_output(root, "worktree", "list", "--porcelain")
+    assert json.loads(Path(str(result["retirement"])).read_text())["tip"] == head
+    assert snapshot not in _leftovers(root, monkeypatch, capsys)
 
 
 def test_separate_cleanup_sweeps_every_workspace_that_proves_its_outcome(repository):

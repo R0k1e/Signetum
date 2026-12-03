@@ -91,7 +91,8 @@ workspace proves. Use
 only with the owner's actual confirmation of that tip. You may run it yourself with
 `--source` citing where the owner confirmed it, such as this conversation; never infer
 a confirmation. `maintenance leftovers` lists checkouts and branches created outside
-Signetum that need it.
+Signetum that need it, including detached checkouts, with whether their HEAD is
+kept by another ref and whether their tree is clean.
 
 Tell the user which tests change, why, and whether evidence is removed or relaxed.
 Use existing project checks. First failures remain failed after diagnostic retry.

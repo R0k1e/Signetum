@@ -114,6 +114,7 @@ BLOCKED = [
     ("git branch -D topic", "direct-workspace-removal"),
     ("git branch --delete --force topic", "direct-workspace-removal"),
     ("git worktree add ../topic", "direct-workspace-creation"),
+    ("git worktree add --detach ../snapshot 1a2b3c4", "direct-workspace-creation"),
     ("git worktree move ../topic ../elsewhere", "direct-workspace-creation"),
     ("wt switch -c topic", "direct-workspace-creation"),
     ("wt switch --create topic", "direct-workspace-creation"),
