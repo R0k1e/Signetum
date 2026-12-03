@@ -45,12 +45,14 @@ def prepare_workspace(
     runner: PreparationRunner,
     *,
     allow_merge: bool = False,
+    temporary: str | None = None,
 ) -> PreparationResult:
     """Prepare only a clean tree or fully staged merge, preserving source identity.
 
     A prepare shard may rebuild ignored or derived state, such as a stale
     environment; preparation continues when it exits zero and the tracked source
-    and index are unchanged.
+    and index are unchanged. ``temporary`` names the operation whose checkout is
+    removed after it, so a failure points at its committed source, not the path.
     """
     index_tree = None
     if allow_merge:
@@ -72,13 +74,22 @@ def prepare_workspace(
         try:
             completed = runner(repository, shard.command, timeout_seconds=shard.timeout_seconds)
         except OperationError as error:
-            raise type(error)(
-                f"preparation shard {name} failed: {shlex.join(shard.command)}\n{error}",
-                expected=_adapter_expected(str(error))
-                or (
-                    f"run the declared command {shlex.join(shard.command)} in {repository} to "
+            declared = shlex.join(shard.command)
+            if temporary is None:
+                failed = f"preparation shard {name} failed: {declared}"
+                action = (
+                    f"run the declared command {declared} in {repository} to "
                     "rebuild or repair the prepared state, then retry"
-                ),
+                )
+            else:
+                failed = f"preparation shard {name} failed for commit {before}: {declared}"
+                action = (
+                    f"fix the cause, commit it and run {temporary} again; it prepares a fresh "
+                    f"checkout of the committed source and runs the declared command {declared} "
+                    f"there (this run used commit {before})"
+                )
+            raise type(error)(
+                f"{failed}\n{error}", expected=_adapter_expected(str(error)) or action
             ) from error
         if completed.stdout:
             print(completed.stdout, file=sys.stderr, end="")

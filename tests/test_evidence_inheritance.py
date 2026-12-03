@@ -24,7 +24,7 @@ def runtime():
     return lifecycle
 
 
-def configured(repository, runtime, *, provider=True, areas=False, ready=True):
+def configured(repository, runtime, *, provider=True, areas=False, ready=True, idle=False):
     root, state = repository
     manifest = root / "signetum.toml"
 
@@ -68,6 +68,10 @@ def configured(repository, runtime, *, provider=True, areas=False, ready=True):
         'name = "batch"\nshards = ["test:check", "test:static"]',
     )
     text += '\n[[validation.shards]]\nname = "test:static"\ncommand = ' + command("static") + "\n"
+    if idle:
+        # Every member shard may inherit, and notes affect none of them.
+        text = text.replace('name = "test:static"\n', 'name = "test:static"\ninherit = true\n')
+        text += '\n[[impact.rules]]\nname = "notes"\npaths = ["notes/**"]\n'
     text += (
         '\n[[validation.tools]]\nname = "fixture"\nidentity_command = '
         + json.dumps(
@@ -206,6 +210,23 @@ def test_documentation_fixup_inherits_tests_but_reruns_static(repository, runtim
     assert isinstance(evidence, dict)
     inherited = evidence["extensions"]["inherited_test_evidence_from"]
     assert inherited["commit"] == first["source"]
+
+
+def test_a_fixup_that_runs_no_shard_prepares_nothing(repository, runtime):
+    member, state, first = configured(repository, runtime, provider=False, idle=True)
+    attempts = (state / "attempts").read_text()
+    (member / "notes").mkdir()
+    commit_file(member, "notes/plan.md")
+    current = runtime.validate(member, "member")
+    assert (state / "attempts").read_text() == attempts
+    assert (state / "tests").read_text() == (state / "static").read_text() == "x"
+    inherited = current["evidence"]["extensions"]["inherited_test_evidence_from"]
+    assert inherited["commit"] == first["source"]
+    assert inherited["shards"] == ["test:check", "test:static"]
+    commit_file(member, "src/feature.py", "value = 2\n")
+    runtime.validate(member, "member")
+    assert int((state / "attempts").read_text()) == int(attempts) + 1
+    assert (state / "tests").read_text() == "xx"
 
 
 def test_resolved_journal_only_fixup_starts_no_check_without_a_provider(repository, runtime):

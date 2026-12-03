@@ -10,7 +10,7 @@ import shutil
 import subprocess  # nosec B404 -- fixed tuple commands, never a shell
 import sys
 import tempfile
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -251,11 +251,18 @@ def _ready_member(repository: Path) -> dict[str, object]:
     try:
         _git(repository, "worktree", "add", "--detach", str(execution), source)
         graph, _inputs = _runtime_validation(load_manifest(execution / "signetum.toml"))
-        if any(gate.name == "prepare" for gate in graph.gates):
-            worktree_prepare(execution)
-        if _git(execution, "rev-parse", "HEAD") != source:
-            raise AdmissionError("qualification worktree is not the member commit")
-        result = _validate_held(repository, "member", execution_root=execution)
+        declares_preparation = any(gate.name == "prepare" for gate in graph.gates)
+
+        def prepare() -> PreparationResult | None:
+            # Called only once the plan shows a shard will execute.
+            if not declares_preparation:
+                return None
+            prepared = worktree_prepare(execution, temporary="ready")
+            if _git(execution, "rev-parse", "HEAD") != source:
+                raise AdmissionError("qualification worktree is not the member commit")
+            return prepared
+
+        result = _validate_held(repository, "member", execution_root=execution, prepare=prepare)
     finally:
         removal_error = _drop_qualification(parent, repository)
     if removal_error is not None:
@@ -292,6 +299,7 @@ def _validate_held(
     *,
     execution_root: Path | None = None,
     delivery_authorization: dict[str, str] | None = None,
+    prepare: Callable[[], PreparationResult | None] | None = None,
 ) -> dict[str, object]:
     return validate_workspace(
         repository,
@@ -305,6 +313,7 @@ def _validate_held(
         execute=execute_gate,
         execution_root=execution_root,
         delivery_authorization=delivery_authorization,
+        prepare=prepare,
     )
 
 
@@ -999,9 +1008,15 @@ def _selection_checkout(batch: Path, resolution: str, *, prepare: bool = True) -
     execution = parent / "tree"
     try:
         _git(batch, "worktree", "add", "--detach", str(execution), resolution)
-        graph, _ = _runtime_validation(load_manifest(execution / "signetum.toml"))
-        if prepare and any(gate.name == "prepare" for gate in graph.gates):
-            worktree_prepare(execution)
+        manifest = load_manifest(execution / "signetum.toml")
+        graph, _ = _runtime_validation(manifest)
+        # Only a selection provider executes in this checkout; path rules need nothing.
+        if (
+            prepare
+            and manifest.impact.provider is not None
+            and any(gate.name == "prepare" for gate in graph.gates)
+        ):
+            worktree_prepare(execution, temporary="batch-continue")
         yield execution
     finally:
         removal_error = _drop_qualification(parent, batch)

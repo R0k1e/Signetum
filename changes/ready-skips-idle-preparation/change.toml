@@ -1,0 +1,82 @@
+[change]
+schema_version = 2
+id = "ready-skips-idle-preparation"
+
+[change.source]
+kind = "human_direction"
+summary = "In a consumer repository on a GPU host every ready created a temporary detached checkout and ran the whole prepare gate (a submodule update, uv sync --locked creating a multi-GB environment) before deciding what to check, even when every selected shard would inherit its evidence. A documentation-only change took more than twenty minutes and failed when the host proxy was down. The preparation failure hint also told the user to rerun the command in the temporary checkout, which ready has already removed when the user reads it. The owner asked for preparation to follow the selection, as the first of two steps; the second, a content-addressed prepared environment, is a stacked change on top of this one."
+
+[change.contract]
+version = 1
+approved_base = "6c52ef38194f2efc31c99ccc1bf8eb4468c6218c" # pragma: allowlist secret
+
+[[change.contract.requirements]]
+id = "SKIP-001"
+outcome = "ready resolves the member gate's selection and per-shard inheritance in its detached checkout before preparing it. When the gate would run no shard, or every shard it would run inherits passing evidence, ready prepares nothing, executes no shard and still writes its member receipt with the inherited evidence. Otherwise ready prepares as before and resolves inheritance in the prepared checkout. A tool identity that cannot be observed, or that differs, before preparation makes ready prepare and resolve again; it is never a verdict."
+acceptance = [
+    "A fixup whose paths affect no shard, in a member whose member gate shards all declare inherit = true, passes ready without running the prepare command; its receipt names the inherited shards.",
+    "A fixup that leaves any shard to run prepares exactly as before, and existing preparation, inheritance and lifecycle scenarios keep passing unchanged.",
+]
+
+[[change.contract.requirements]]
+id = "SKIP-002"
+outcome = "The temporary checkout that batch-continue uses to select and admit a staged resolution is prepared only when a declared selection provider runs there; without a provider nothing executes in it. Preparation of the batch worktree itself is unchanged."
+acceptance = ["batch-continue of a staged resolution in a repository without a selection provider does not run the prepare command in its selection checkout, and its batch gate still runs."]
+
+[[change.contract.requirements]]
+id = "HINT-003"
+outcome = "When a prepare shard fails in a temporary checkout that ready or selection removes, the refusal names the shard, its full declared command and the committed source it ran against, and says to fix the cause and run ready again, which prepares a fresh checkout of the committed tip; it no longer names the removed directory. A persistent worktree keeps naming its own path. An adapter's own expected action still takes precedence."
+acceptance = ["A ready whose prepare shard fails reports the committed source and the declared command and no path of the removed checkout."]
+
+[[change.contract.requirements]]
+id = "DOC-004"
+outcome = "The validation architecture, the Skill's adoption validation-speed section and work-and-validation reference state when ready prepares."
+acceptance = ["Current instructions agree with the observed behavior; historical authorities remain unchanged."]
+
+[change.contract.autonomy]
+allowed = [
+    "Extend the lifecycle, lifecycle validation and preparation owners and the existing functional lifecycle and inheritance tests with throwaway repositories and fixture commands.",
+    "Add PREPARE-SKIP-001 through this change's decision and reconcile the current architecture and Skill references.",
+    "Run focused tests and ready in this member; open a stacked member for the prepared environment on top of it.",
+]
+requires_confirmation = [
+    "Changing what a shard inherits, what final or batch gates execute, or the evidence schema; integrating a batch, publishing or delivering.",
+]
+
+[[change.contract.decisions]]
+id = "ready-skips-idle-preparation/selection-before-preparation"
+change_id = "ready-skips-idle-preparation"
+parents = ["per-shard-inheritance/per-shard-inheritance"]
+authority = "changes/ready-skips-idle-preparation/change.toml#decisions/ready-skips-idle-preparation/selection-before-preparation"
+reason = "Preparation exists only so that the shards a gate runs find their environment. ready prepared before it knew which shards would run, so a fixup that inherits every shard still paid for the whole environment and failed on host network problems that no check observes. Resolving selection and inheritance first lets ready prepare only when something will execute. Tool identities are part of the inheritance proof; a tool whose identity depends on the prepared environment cannot be observed first, so ready then prepares and resolves again instead of treating that as a failure, which keeps the result identical to preparing unconditionally. Skipping preparation per shard, for shards that do not require a prepare shard, was rejected because existing configurations rely on preparation without declaring it."
+
+[[change.contract.decisions.clauses]]
+id = "ready-skips-idle-preparation/prepare-only-for-execution"
+change_id = "ready-skips-idle-preparation"
+action = "add"
+expected = [{ id = "PREPARE-SKIP-001", version = 0 }]
+reason = "Preparation follows the selection instead of preceding it."
+authority = "changes/ready-skips-idle-preparation/change.toml#decisions/ready-skips-idle-preparation/selection-before-preparation"
+
+[[change.contract.decisions.clauses.updates]]
+id = "PREPARE-SKIP-001"
+version = 1
+topic = "validation-efficiency"
+scope = ["Repository validation and evidence"]
+statement = "ready resolves the member gate's selection and per-shard inheritance before preparing its detached checkout. It prepares only when at least one shard will execute; when every selected shard inherits passing evidence, or none is selected, it prepares nothing and executes no shard. Inheritance proven before preparation uses tool identities observed in the unprepared checkout; when an identity cannot be observed there or does not match, ready prepares and resolves inheritance again. A temporary batch selection checkout is prepared only when a declared selection provider runs in it. A failing prepare shard in a removed temporary checkout is reported against its committed source and declared command."
+rationale = "Preparation serves execution, so a run that executes nothing needs none; falling back to preparation keeps every verdict identical to preparing first."
+
+[[change.execution.steps]]
+id = "STEP-001"
+requirements = ["SKIP-001", "SKIP-002", "HINT-003"]
+action = "Resolve the member plan before preparing in lifecycle validation, prepare the selection checkout only for a provider, name the committed source in the preparation refusal, and extend the inheritance, preparation and batch scenarios."
+
+[[change.execution.steps]]
+id = "STEP-002"
+requirements = ["DOC-004"]
+action = "Reconcile the validation architecture, adoption validation speed and work-and-validation reference, then run ready."
+
+[change.approval]
+actor = "R0k1e"
+recorded_at = 2026-12-03
+statement = "The owner approved making ready skip preparation when no check runs and reuse a content-addressed, immutable prepared environment keyed by declared preparation inputs."

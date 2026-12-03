@@ -211,7 +211,7 @@ def test_open_batch_takes_a_sibling_delivery_and_delivers(repository, monkeypatc
 def test_conflicting_sibling_delivery_completes_through_batch_continue(
     repository, monkeypatch, capsys, manual_commit
 ):
-    root, _ = repository
+    root, state = repository
     original = git_output(root, "rev-parse", "HEAD")
     batch_a, batch_b = parallel_batches(
         root, first=("shared.txt", "first"), second=("shared.txt", "second")
@@ -239,9 +239,13 @@ def test_conflicting_sibling_delivery_completes_through_batch_continue(
     assert git_output(batch_b, "rev-parse", "HEAD") == before
     if manual_commit:
         git_output(batch_b, "commit", "--no-edit")
+    attempts = int((state / "attempts").read_text())
     continued = lifecycle.continue_batch(batch_b)
     tip = git_output(batch_b, "rev-parse", "HEAD")
     assert continued["batch_commit"] == tip
+    # Only the batch worktree is prepared: without a selection provider nothing
+    # executes in the temporary checkout of a staged resolution.
+    assert int((state / "attempts").read_text()) == attempts + 1
     assert commit_message(batch_b, tip) == operation_message()
     assert "Signetum-" not in commit_message(batch_b, tip)
     recorded = load_index(batch_b).for_commit(tip)
