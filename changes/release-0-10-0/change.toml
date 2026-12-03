@@ -1,0 +1,35 @@
+[change]
+schema_version = 2
+id = "release-0-10-0"
+
+[change.source]
+kind = "human_direction"
+summary = "Delivery 102df26 added an opt-in, content-addressed prepared environment declared in signetum.toml and made ready prepare only when a check will run. The owner decided to release it as 0.10.0 through docs/maintainers/releasing.md as a separate release change: the new manifest declaration is a normal feature, which warrants a minor version."
+
+[change.contract]
+version = 1
+approved_base = "102df26b50cbdc00dbf2796cc4f0631317a6284c" # pragma: allowlist secret
+
+[[change.contract.requirements]]
+id = "IDENTITY-001"
+outcome = "Package, Skill and both lockfiles consistently identify 0.10.0 without changing dependencies, schemas or runtime behavior."
+acceptance = ["Package and Skill versions agree on 0.10.0 and the locked environment and package build checks pass."]
+
+[[change.contract.requirements]]
+id = "NOTES-002"
+outcome = "One concise 0.10.0 changelog section describes the user outcomes of the prepared environment and of ready skipping idle preparation."
+acceptance = ["Release-note extraction finds exactly one nonempty 0.10.0 section."]
+
+[change.contract.autonomy]
+allowed = ["Update only package and Skill version identities, refresh their lockfile identities without dependency upgrades and add the reviewed changelog section."]
+requires_confirmation = ["Behavior, schema or dependency changes."]
+
+[[change.execution.steps]]
+id = "STEP-RELEASE"
+requirements = ["IDENTITY-001", "NOTES-002"]
+action = "Set the versions, add the changelog section, run ready, deliver through a batch and tag the delivered commit."
+
+[change.approval]
+actor = "Repository owner"
+recorded_at = "2026-12-03"
+statement = "On 2026-12-03 in the coordinating session the owner decided to release Signetum 0.10.0 containing delivery 102df26 and authorized tagging v0.10.0 on the resulting release delivery."
