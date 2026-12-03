@@ -35,10 +35,12 @@ from signetum.validation.repository import RepositoryValidationAdapter, configur
 from signetum.workspaces import (
     BatchAuthorization,
     BatchEngine,
+    DetachedCheckout,
     WorkspaceError,
     WorkspaceRecord,
     branch_checkouts,
     branch_name,
+    detached_checkouts,
     exclude_workspaces,
     exclusive_batch,
     read_record,
@@ -431,7 +433,11 @@ def content_proof(repository: Path, head: str, delivered: str) -> dict[str, obje
 
 
 def _runtime_reason(workspace: wt.WorkspaceIdentity) -> str | None:
-    path = workspace.path.resolve()
+    return _runtime_path_reason(workspace.path)
+
+
+def _runtime_path_reason(checkout: Path) -> str | None:
+    path = checkout.resolve()
     runtime_paths = (Path.cwd(), Path(__file__), Path(sys.executable), Path(sys.prefix))
     if any(location.absolute().is_relative_to(path) for location in runtime_paths):
         return "active_runtime"
@@ -708,6 +714,19 @@ def workspace_abandon(
     """Remove undelivered work only with the owner's confirmation of its exact tip."""
 
     _confirmation(actor, source, reason, expected_tip, "workspace-abandon")
+    detached = tuple(
+        item for item in detached_checkouts(repository) if item.path == worktree.resolve()
+    )
+    if detached:
+        return _abandon_detached(
+            repository,
+            detached[0],
+            expected_tip,
+            actor=actor,
+            source=source,
+            reason=reason,
+            discard=discard,
+        )
     delivery_branch, published = fresh_delivery(repository)
     matches = tuple(item for item in wt.worktrees(repository) if item.path == worktree.resolve())
     if len(matches) != 1:
@@ -763,6 +782,180 @@ def workspace_abandon(
         }
         removed = remove_workspace(repository, item, ending, discard=discard)
     return {"status": "abandoned", **removed}
+
+
+_UNREACHABLE = (
+    "no other branch, tag or remote-tracking ref reaches this commit; once the checkout is "
+    "removed it stays recoverable only by the commit id in the retirement record while "
+    "Git retains it"
+)
+
+
+def _operation_checkout(path: Path) -> bool:
+    """Ready and batch selection check out a detached tree under their own temporary root."""
+
+    return path.name == "tree" and path.parent.name.startswith(
+        ("signetum-ready-", "signetum-selection-")
+    )
+
+
+def _reachable(repository: Path, commit: str, own_branch: str | None = None) -> bool:
+    """A ref other than the checkout's own branch keeps the commit after removal."""
+
+    refs = git_output(
+        repository,
+        "for-each-ref",
+        "--contains",
+        commit,
+        "--format=%(refname)",
+        "refs/heads",
+        "refs/tags",
+        "refs/remotes",
+    ).splitlines()
+    return any(ref != f"refs/heads/{own_branch}" for ref in refs)
+
+
+def _submodules(checkout: Path) -> tuple[tuple[Path, str, Path], ...]:
+    """Every populated submodule, recursively, as (parent, path in parent, checkout)."""
+
+    found: list[tuple[Path, str, Path]] = []
+    for entry in git_output(checkout, "ls-files", "--stage", "-z", strip=False).split("\0"):
+        info, _, name = entry.partition("\t")
+        submodule = checkout / name
+        if info.startswith("160000 ") and (submodule / ".git").exists():
+            found.append((checkout, name, submodule))
+            found.extend(_submodules(submodule))
+    return tuple(found)
+
+
+def _submodule_commits(checkout: Path) -> bool:
+    """A populated submodule holds commits that removing the checkout would lose.
+
+    The submodule's HEAD, local branches and stash must be reachable from the
+    commit its superproject records, its remote-tracking refs or its tags.
+    """
+
+    for parent, name, submodule in _submodules(checkout):
+        recorded = run_git(parent, "rev-parse", "--verify", "--quiet", f"HEAD:{name}")
+        stash = run_git(submodule, "rev-parse", "--verify", "--quiet", "refs/stash")
+        kept = ("HEAD", "--branches", *(("refs/stash",) if stash.returncode == 0 else ()))
+        known = (
+            "--remotes",
+            "--tags",
+            *((recorded.stdout.strip(),) if not recorded.returncode else ()),
+        )
+        if git_output(submodule, "rev-list", "--max-count=1", *kept, "--not", *known):
+            return True
+    return False
+
+
+def _staged(checkout: Path) -> bool:
+    for path in (checkout, *(submodule for _, _, submodule in _submodules(checkout))):
+        staged = run_git(path, "diff", "--cached", "--quiet")
+        if staged.returncode == 1:
+            return True
+        if staged.returncode:
+            raise AdmissionError(staged.stderr.strip() or "cannot establish index identity")
+    return False
+
+
+def _dirty(checkout: Path) -> bool:
+    # Explicit, so a configured submodule ignore cannot hide work inside a submodule.
+    return bool(git_output(checkout, "status", "--porcelain", "--ignore-submodules=none"))
+
+
+def _checkout_state(checkout: Path, *, locked: bool = False, missing: bool = False) -> str:
+    """What stands between a checkout and its confirmed removal, or clean."""
+
+    if missing:
+        return "missing"
+    if locked:
+        return "locked"
+    if _has_git_operation(checkout):
+        return "git_operation"
+    if _dirty(checkout):
+        return "dirty"
+    if _submodule_commits(checkout):
+        return "submodule_commits"
+    return "clean"
+
+
+def _abandon_detached(
+    repository: Path,
+    checkout: DetachedCheckout,
+    expected_tip: str,
+    *,
+    actor: str,
+    source: str,
+    reason: str,
+    discard: bool,
+) -> dict[str, object]:
+    """Remove a detached linked worktree the owner confirmed at its exact HEAD.
+
+    A detached checkout has no branch to delete or to prove delivered; the
+    confirmation covers its HEAD, which its refs keep or the record names.
+    """
+
+    path = checkout.path
+    if checkout.missing:
+        raise AdmissionError(
+            "workspace-abandon names a detached checkout whose directory is gone",
+            expected="git worktree prune",
+        )
+    if checkout.locked:
+        raise AdmissionError(
+            "workspace-abandon refuses locked workspace",
+            expected=f"unlock it with git worktree unlock {shlex.quote(str(path))} "
+            "once the owner confirms nothing uses it",
+        )
+    refusal = _runtime_path_reason(path) or ("git_operation" if _has_git_operation(path) else None)
+    if refusal:
+        raise AdmissionError(f"workspace-abandon refuses {refusal} workspace")
+    head = git_output(path, "rev-parse", "HEAD")
+    attached = run_git(path, "symbolic-ref", "--quiet", "HEAD").returncode == 0
+    if head != expected_tip or head != checkout.head or attached:
+        raise AdmissionError(
+            "workspace tip differs from the confirmed tip; confirm the current tip again"
+        )
+    if _submodule_commits(path):
+        raise AdmissionError(
+            "workspace-abandon refuses submodule_commits workspace",
+            expected="push or keep the submodule commits elsewhere, then confirm again",
+        )
+    if discard and _staged(path):
+        refusal = "staged"
+    elif not discard and _dirty(path):
+        refusal = "dirty"
+    if refusal:
+        raise AdmissionError(
+            f"workspace-abandon refuses {refusal} workspace",
+            expected="commit or discard the changes; --discard never discards staged work",
+        )
+    reachable = _reachable(repository, head)
+    ending: dict[str, object] = {
+        "outcome": "abandoned",
+        "kind": "detached_checkout",
+        "worktree": str(path),
+        "reachable": reachable,
+        **({} if reachable else {"warning": _UNREACHABLE}),
+        "delivery": _last_delivery(repository, delivery_policy(repository).branch),
+        "reason": reason,
+        "authorization": {
+            "actor": actor,
+            "source": source,
+            "recorded_at": datetime.now(UTC).date().isoformat(),
+        },
+    }
+    # Git refuses any worktree with submodules unless forced; the checks above
+    # already proved that forcing loses nothing the owner did not confirm.
+    forced = discard or bool(_submodules(path))
+    removed = run_git(
+        repository, "worktree", "remove", *(("--force",) if forced else ()), str(path)
+    )
+    if removed.returncode:
+        raise AdmissionError(removed.stderr.strip() or f"cannot remove checkout {path}")
+    retired = retire_record(state_root(repository), None, head, ending)
+    return {"status": "abandoned", "tip": head, **ending, "retirement": str(retired)}
 
 
 def workspace_endings(repository: Path) -> list[dict[str, object]]:
@@ -825,30 +1018,65 @@ def _last_delivery(repository: Path, branch: str) -> str | None:
 
 
 def leftovers(repository: Path) -> dict[str, object]:
-    """List, read-only, checkouts without a workspace record and uncontained loose branches.
+    """List, read-only, checkouts Signetum does not register and uncontained loose branches.
 
-    Each row carries its tip and the confirmed removal command; nothing is removed.
+    Each checkout row carries its tip, whether another ref keeps that tip, whether
+    the tree is clean including submodules, and the confirmed removal command;
+    each branch row its tip and command. Nothing is removed.
     """
     branch = delivery_policy(repository).branch
     delivered = _last_delivery(repository, branch)
     placeholders = ("--actor", "<owner>", "--source", "<confirmation>", "--reason", "<why>")
     checked_out: set[str] = set()
     rows: list[dict[str, object]] = []
+
+    def checkout_row(
+        kind: str, path: Path, head: str, name: str | None = None, **listed: bool
+    ) -> dict[str, object]:
+        state = _checkout_state(path, **listed)
+        reachable = _reachable(repository, head, name)
+        command = ("maintenance", "workspace-abandon", str(path), head, *placeholders)
+        return {
+            "kind": kind,
+            **({"branch": name} if name is not None else {}),
+            "worktree": str(path),
+            "tip": head,
+            "reachable": reachable,
+            "clean": state == "clean",
+            "state": state,
+            **({} if reachable else {"warning": _UNREACHABLE}),
+            "remove": "git worktree prune" if state == "missing" else shlex.join(command),
+        }
+
     for name, path, head in branch_checkouts(repository):
         checked_out.add(name)
         if name == branch or _record(repository, name) is not None:
             continue
         rows.append(
-            {
-                "kind": "unregistered_checkout",
-                "branch": name,
-                "worktree": str(path),
-                "tip": head,
-                "remove": shlex.join(
-                    ("maintenance", "workspace-abandon", str(path), head, *placeholders)
-                ),
-            }
+            checkout_row("unregistered_checkout", path, head, name, missing=not path.is_dir())
         )
+    for checkout in detached_checkouts(repository):
+        if _operation_checkout(checkout.path):
+            row = checkout_row(
+                "operation_checkout",
+                checkout.path,
+                checkout.head,
+                locked=checkout.locked,
+                missing=checkout.missing,
+            )
+            row["note"] = (
+                "a running ready or batch-continue owns this temporary checkout and removes "
+                "it when it ends; remove it only when no such operation is running"
+            )
+        else:
+            row = checkout_row(
+                "detached_checkout",
+                checkout.path,
+                checkout.head,
+                locked=checkout.locked,
+                missing=checkout.missing,
+            )
+        rows.append(row)
     for line in git_output(
         repository, "for-each-ref", "--format=%(refname:short)%09%(objectname)", "refs/heads"
     ).splitlines():

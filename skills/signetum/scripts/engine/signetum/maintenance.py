@@ -73,14 +73,18 @@ def _parser() -> argparse.ArgumentParser:
     abandon = commands.add_parser(
         "workspace-abandon",
         description=(
-            "Remove a workspace that is neither delivered nor contained, only with the "
-            "owner's actual confirmation of its exact tip. An Agent may run it, naming the "
+            "Remove a workspace that is neither delivered nor contained, or a detached "
+            "linked worktree, only with the owner's actual confirmation of its exact tip. "
+            "Submodules must hold no commits their superproject or remotes do not keep. "
+            "An Agent may run it, naming the "
             "owner in --actor and citing in --source where the owner confirmed that tip, "
             "such as the conversation; never infer a confirmation. The repository is the "
             "named workspace's own."
         ),
     )
-    abandon.add_argument("worktree", type=Path, help="Existing workspace directory.")
+    abandon.add_argument(
+        "worktree", type=Path, help="Existing workspace or detached checkout directory."
+    )
     abandon.add_argument("expected_tip", help="Full commit the owner confirmed abandoning.")
     abandon.add_argument("--actor", required=True, help="Owner who confirmed abandonment.")
     abandon.add_argument(
@@ -91,8 +95,10 @@ def _parser() -> argparse.ArgumentParser:
     commands.add_parser(
         "leftovers",
         description=(
-            "List checkouts without a workspace record and local branches without a checkout "
-            "that the delivery branch does not contain, each with its removal command."
+            "List checkouts without a workspace record, including detached linked worktrees, "
+            "and local branches without a checkout that the delivery branch does not contain, "
+            "each with its removal command; checkouts also state whether another ref keeps "
+            "their HEAD and whether they are clean, including submodules."
         ),
     )
     branch = commands.add_parser(

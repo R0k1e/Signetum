@@ -3,6 +3,22 @@
 This file records user-visible Signetum releases. Earlier RepoSeal entries retain
 their original release history. Git and accepted change records retain reasoning.
 
+## Unreleased
+
+- `maintenance leftovers` also lists linked worktrees in detached HEAD state,
+  such as one created with `git worktree add --detach` to pin a source
+  snapshot, as `detached_checkout`. Every checkout row now states whether
+  another branch, tag or remote-tracking ref keeps its HEAD, with a warning
+  when none does, and whether the tree is clean including its submodules.
+  A temporary checkout of a running `ready` or `batch-continue` appears as
+  `operation_checkout`.
+- `maintenance workspace-abandon` removes such a detached checkout with the
+  owner's confirmation of its exact HEAD, `--actor`, `--source` and
+  `--reason`, and writes a retirement record. It refuses uncommitted work
+  unless `--discard` is given, staged work always, and submodules holding
+  commits that neither the superproject nor their remotes keep; it removes
+  checkouts with submodules safely, without a raw `git worktree remove --force`.
+
 ## 0.10.0 - 2026-12-03
 
 - `ready` prepares its checkout only when a check will run. A change whose

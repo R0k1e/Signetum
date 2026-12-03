@@ -423,8 +423,23 @@ uncontained work, including a checkout created outside Signetum, and
 confirmation source and reason bound to the exact confirmed tip; branch deletion
 compares that tip atomically. An Agent may run either itself, citing in `--source`
 where the owner confirmed that tip, such as the conversation; it never infers one. `leftovers` lists, read-only, unregistered checkouts
-and uncontained branches without a checkout with their removal commands. Each removal retires the registration and writes a
-retirement record with tip, outcome and proof under `signetum/retired`. An
+and uncontained branches without a checkout with their removal commands. It reads
+Git's worktree listing, so it also lists every linked worktree in detached HEAD
+state as `detached_checkout`, and the temporary checkouts of ready and batch
+selection as `operation_checkout`. Each checkout row states whether a branch, tag
+or remote-tracking ref other than its own branch reaches its HEAD, with a warning
+when none does, and whether the tree is clean with
+`--ignore-submodules=none` and no populated submodule holds commits on its HEAD,
+branches or stash that its recorded commit, remote-tracking refs and tags do not
+reach. `workspace-abandon` removes a detached checkout under the same confirmed
+exact HEAD without a delivered or contained proof, since it deletes no branch. It
+refuses the primary, locked, active-runtime and operation-in-progress checkouts,
+uncommitted work without `--discard`, staged work in the checkout or a submodule
+and unkept submodule commits; only after those checks does it run
+`git worktree remove`, forcing only for submodules or a confirmed discard. Each removal retires the registration and writes a
+retirement record with tip, outcome and proof under `signetum/retired`; a
+detached checkout's record, under `signetum/retired/.detached`, keeps its path,
+HEAD and reachability. An
 `active_runtime` checkout can be removed from another checkout after the
 invoking process finishes. There is no background deletion, readiness cleanup or
 new public lifecycle operation. Status reads the last fetched delivery branch;

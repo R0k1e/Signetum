@@ -140,6 +140,16 @@ workspace's repository from any directory.
 without a checkout that the delivery branch lacks, each with its command; remove
 such a branch with `maintenance branch-abandon <branch> <confirmed-tip> ...` under
 the same confirmation, never raw `git branch -D`.
+It also lists every linked worktree in detached HEAD state, such as a pinned
+source snapshot, as `detached_checkout` with its path, HEAD, `reachable` (whether
+a branch, tag or remote-tracking ref keeps that commit), `clean` and `state`
+(including submodules) and its `workspace-abandon` command. Show the owner an
+unreachable HEAD's warning before asking for confirmation. Remove such a
+checkout with that command, never raw `git worktree remove`: it refuses
+uncommitted work unless `--discard`, staged work always, a locked worktree and
+submodules holding commits neither the superproject nor their remotes keep,
+then removes checkouts with submodules safely. An `operation_checkout` belongs
+to a running `ready` or `batch-continue`, which removes it itself.
 Removals leave a retirement record with the tip, outcome and proof under the Git
 common directory's `signetum/retired`.
 
