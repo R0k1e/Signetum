@@ -3,8 +3,20 @@
 This file records user-visible Signetum releases. Earlier RepoSeal entries retain
 their original release history. Git and accepted change records retain reasoning.
 
-## Unreleased
+## 0.12.1 - 2026-12-05
 
+0.12.0 was prepared but never published; this release carries its changes.
+
+- `queue` delivers what passed ready, round by round, as a merge queue: each
+  pass opens a batch with every clean member whose tip passed ready, admits the
+  others, skips and reports a member whose admission conflicts or is refused,
+  runs `final --deliver`, gathers members that pass ready during that final into
+  the next batch and runs cleanup. Remaining members stay on their tip, so their
+  ready evidence stays valid. It needs `--actor`, `--source`, `--target` and a
+  `--message-template` for the commits it causes, runs one pass with `--once` or
+  repeats until stopped, retries a failed publication without rerunning final,
+  runs one queue per repository and resumes its batch after an interruption,
+  merging a newer delivery before admitting more members.
 - A member whose ready passed on an earlier delivery tip is admitted into a batch
   on the current delivery tip as it is, without `workspace-sync` or another ready.
   The admission record keeps the batch base and records the member's own
@@ -12,27 +24,9 @@ their original release history. Git and accepted change records retain reasoning
   a conflict stops for `batch-continue`, and final still checks the integrated
   batch. Admission previously refused such a member with "operation base is not
   an ancestor of the merge".
-- `queue` admits such members directly and no longer synchronizes the remaining
-  members after a delivery, so their ready evidence stays valid; `--ready`, which
-  only reran ready in members it synchronized, is removed. A resumed batch merges
-  a newer delivery before admitting more members, and a conflicting member's
-  report names how to resolve it.
-
-## 0.12.0 - 2026-12-04
-
-- `queue` delivers what passed ready, round by round, as a merge queue: each
-  pass opens a batch with every clean member whose tip passed ready, admits the
-  others, skips and reports a member whose admission conflicts or is refused,
-  runs `final --deliver`, gathers members that pass ready during that final into
-  the next batch, synchronizes the remaining members and runs cleanup. It needs
-  `--actor`, `--source`, `--target` and a `--message-template` for the commits it
-  causes, runs one pass with `--once` or repeats until stopped, retries a failed
-  publication without rerunning final, runs one queue per repository and resumes
-  its batch after an interruption. `--ready` reruns ready in members it
-  synchronized.
 - `maintenance admission-withdraw --batch <batch> --tip <member-tip>` withdraws
   a conflicting admission that produced no commit, leaving the batch clean
-  without abandoning it.
+  without abandoning it. The queue uses it and names how to resolve the conflict.
 
 ## 0.11.0 - 2026-12-04
 
