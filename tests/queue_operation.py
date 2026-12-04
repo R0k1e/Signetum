@@ -11,7 +11,8 @@ from signetum import runtime_identity
 def main() -> int:
     root, module, *arguments = sys.argv[1:]
     patch_native_tools(Path(root), setattr)
-    runtime_identity.engine_source = lambda repository: "skill"
+    # Model the installed source, as the consumer_engine fixture does in process.
+    setattr(runtime_identity, "engine_source", lambda repository: "skill")  # noqa: B010
     return import_module("signetum." + module).main(arguments)
 
 

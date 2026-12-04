@@ -106,7 +106,7 @@ def subprocess_runner(primary: Path) -> Runner:
             candidate = cwd / ".venv/bin/python"
             if candidate.is_file() and (cwd / REPOSITORY_ENGINE / "signetum").is_dir():
                 python, engine = candidate, str(cwd / REPOSITORY_ENGINE)
-        completed = subprocess.run(  # noqa: S603 -- prepared interpreter, fixed program
+        completed = subprocess.run(  # noqa: S603 # nosec B603 -- prepared interpreter, fixed program
             [str(python), "-I", "-B", "-c", _PROGRAM, engine, module, *arguments],
             cwd=cwd,
             capture_output=True,
@@ -287,7 +287,8 @@ class Queue:
 
     def _skipped(self, state: dict[str, object]) -> dict[str, dict[str, object]]:
         skipped = state.setdefault("skipped", {})
-        assert isinstance(skipped, dict)  # noqa: S101 -- written only by this module
+        if not isinstance(skipped, dict):
+            raise AdmissionError(f"queue state is invalid: {self.state_path}")
         return skipped
 
     # -- reading workspaces ----------------------------------------------------
