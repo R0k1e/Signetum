@@ -42,7 +42,7 @@ def local_repository(tmp_path, monkeypatch, consumer_engine):
         "    count = int(n.read_text()) + 1 if n.exists() else 1\n"
         "    (p / 'attempts.tmp').write_text(str(count))\n"
         "    os.replace(p / 'attempts.tmp', n)\n"
-        "sys.exit(13 if (p / 'fail').exists() else 0)\n",
+        "sys.exit(13 if (p/'fail').exists() else 0)\n",
         str(state),
     ]
     (root / "signetum.toml").write_text(
