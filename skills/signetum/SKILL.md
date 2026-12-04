@@ -75,10 +75,19 @@ Follow [work and validation](references/worktree-validation.md) during developme
 and parallel coordination; use [delivery and recovery](references/delivery-recovery.md)
 for integration, review, explicit delivery and cleanup. The coordinating Agent owns
 scope, shared interfaces and integration and runs heavy validation serially;
-Signetum does not schedule Agents. Deliver what is ready, round by round, as a merge queue does: whenever
-admitted members exist and no final is running, run final and deliver; members that
-pass ready meanwhile open the next batch. Never hold ready members for a planned
-set. A worker leaves a workspace only with every change committed. `status` lists stalled member workspaces.
+Signetum does not schedule Agents. Deliver what is ready, round by round, as a merge queue does.
+With the owner's delivery authorization, run `queue --actor <owner> --source
+<authorization> --target <delivery-worktree> --message-template <path>` from the
+delivery checkout; it is the default way to deliver. Each pass opens a batch with
+every member whose tip passed ready, skips and reports a member whose admission
+conflicts or is refused, runs `final --deliver`, admits members that pass ready
+during that final into the next batch, synchronizes the remaining members and runs
+cleanup. `--once` stops after one pass; otherwise it repeats until stopped. It never
+infers authority and runs ready only with `--ready`. Without the queue, run the
+same operations by hand: whenever admitted members exist and no final is running,
+run final and deliver; members that pass ready meanwhile open the next batch. Never
+hold ready members for a planned set. A worker leaves a workspace only with every
+change committed. `status` lists stalled member workspaces.
 Every workspace ends delivered, contained (its content already reached the
 delivery branch) or abandoned. Publication leaves workspaces in place and reports
 cleanup as pending. `maintenance cleanup --all-delivered` removes the first two;

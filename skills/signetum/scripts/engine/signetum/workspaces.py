@@ -599,6 +599,21 @@ def exclusive_batch(batch: Path) -> Iterator[None]:
         handle.close()
 
 
+def batch_held(repository: Path, branch: str) -> bool:
+    """Whether an operation such as final or admission holds this batch right now."""
+
+    path = state_root(repository) / "locks" / f"{quote(branch, safe='')}.lock"
+    if not path.exists():
+        return False
+    with path.open("a+", encoding="utf-8") as handle:
+        try:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            return True
+        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+    return False
+
+
 def read_change_owner(root: Path, change_id: str) -> ChangeOwner | None:
     """Read the same immutable claim used by the writer; absence grants no claim."""
     if not change_id or fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", change_id) is None:

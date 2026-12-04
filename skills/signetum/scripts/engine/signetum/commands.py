@@ -48,6 +48,12 @@ COMMANDS = (
         for name in LIFECYCLE
     ),
     Command(
+        ("queue",),
+        "merge_queue",
+        help="Deliver ready members round by round, as a merge queue.",
+        panel="Delivery",
+    ),
+    Command(
         ("status",), "change_cli", "main", ("status",), help="Show state, blockers and next action."
     ),
     Command(("change", "open"), "change_open", help="Draft one change."),

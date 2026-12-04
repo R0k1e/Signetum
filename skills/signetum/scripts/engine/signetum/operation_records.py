@@ -824,6 +824,40 @@ def retire_pending_operations(repository: Path, branch: str) -> list[dict[str, o
     return retired
 
 
+def record_withdrawal(
+    repository: Path, document: Mapping[str, object], ending: Mapping[str, object]
+) -> Path:
+    """Keep a withdrawn pending operation's summary, written before its Git effect.
+
+    Rewriting the same summary on a retry is idempotent; the record stays as the
+    audit trail after the pending intent itself is removed.
+    """
+
+    branch = str(document["branch"])
+    summary = {
+        **{key: document.get(key) for key in ("id", "kind", "before", "source", "base", "member")},
+        **ending,
+    }
+    with _lock(repository) as root:
+        destination = (
+            root / "retired" / quote(branch, safe="") / f"withdrawn-operation-{document['id']}.json"
+        )
+        _write_atomic(destination, _canonical(summary))
+    return destination
+
+
+def remove_pending_operation(repository: Path, identity: str) -> None:
+    """Remove one pending intent that produced no commit; a completed record stays."""
+
+    with _lock(repository) as root:
+        path = _record_path(root, identity)
+        if not path.exists():
+            return
+        if _load_document(path).get("status") != "pending":
+            raise AdmissionError("only a pending operation can be withdrawn")
+        path.unlink()
+
+
 def _retire_orphans(repository: Path, root: Path) -> None:
     """Move pending intent whose checkout is gone into the retired journal.
 

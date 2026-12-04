@@ -62,7 +62,7 @@ work, agree on task boundaries, dependencies, shared interfaces and an integrati
 owner. You or your coding-agent host organize the agents; each member develops
 in an isolated worktree. Qualified changes are delivered round by round, as in a merge queue:
 each batch takes the members ready at that moment through complete validation
-and explicit delivery.
+and explicit delivery. `queue` runs those rounds under your delivery authorization.
 
 ## What it gives you
 

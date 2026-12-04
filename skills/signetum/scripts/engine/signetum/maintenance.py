@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 
 from signetum.commit_check import main as commit_check
-from signetum.lifecycle import sync_batch
+from signetum.lifecycle import sync_batch, withdraw_admission
 from signetum.operation_cli import OperationParser, run_operation
 from signetum.operation_records import (
     read_message_file,
@@ -36,6 +36,17 @@ def _parser() -> argparse.ArgumentParser:
         required=True,
         help="Commit message file for the synchronization commit.",
     )
+    withdraw = commands.add_parser(
+        "admission-withdraw",
+        description=(
+            "Withdraw the pending admission of one exact member tip that produced no "
+            "commit: keep a retirement record, abort its open merge, remove the pending "
+            "operation and release the members pending after it. The batch stays clean at "
+            "its tip before the admission. A committed admission or another merge refuses."
+        ),
+    )
+    withdraw.add_argument("--batch", type=Path, required=True, help="Batch worktree directory.")
+    withdraw.add_argument("--tip", required=True, help="Full commit of the member tip to withdraw.")
     mapping = commands.add_parser(
         "record-decision-mapping",
         description=(
@@ -130,6 +141,8 @@ def _dispatch(repository: Path, supplied: list[str]) -> dict[str, object]:
             result = sync_batch(repository, source, message=message)
         else:
             result = workspace_sync(repository, source, message=message)
+    elif parsed.command == "admission-withdraw":
+        result = withdraw_admission(parsed.batch.resolve(), parsed.tip)
     elif parsed.command == "record-decision-mapping":
         result = record_decision_mapping(
             repository,
