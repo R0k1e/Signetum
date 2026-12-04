@@ -57,6 +57,7 @@ requires_confirmation = [
 id = "merge-queue/queue-composes-operations"
 change_id = "merge-queue"
 authority = "changes/merge-queue/change.toml#decisions/merge-queue/queue-composes-operations"
+parents = ["delivery-friction-repairs/development-operations"]
 reason = "Delivering round by round is the recommended cadence, but each round repeats the same sequence of operations by hand, and a single conflicting member stopped the round because the only way to drop its open admission was to abandon the whole batch with the owner's confirmation. A queue that calls the existing operations keeps every receipt, operation record, binding and authorization check where it is; it is a composition, not a lifecycle operation, so the lifecycle stays at seven operations. Withdrawing a pending admission is narrower than abandonment: it discards only a merge that produced no commit, which loses no admitted work and needs no confirmation beyond naming the exact tip. Ready stays the members' loop and is run by the queue only on request, because rerunning checks on members still being developed would spend validation without a result anyone asked for; ready members that are not admitted are left on their tip rather than synchronized, since synchronization would void their evidence. Reopen if the queue needs to schedule ready or resolve conflicts itself."
 
 [[change.contract.decisions.clauses]]
