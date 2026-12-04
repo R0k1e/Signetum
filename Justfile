@@ -25,6 +25,10 @@ final *args:
 batch-deliver source target expected-base expected-batch-tip *args:
     just _lifecycle batch-deliver "$@"
 
+# Merge queue composed of the lifecycle operations; not a lifecycle operation.
+queue *args:
+    mise exec -- uv run signetum queue "$@"
+
 # Local support utility; not a lifecycle operation.
 maintenance *args:
     mise exec -- uv run signetum maintenance "$@"

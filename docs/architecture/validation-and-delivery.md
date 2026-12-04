@@ -249,6 +249,48 @@ both changes and their owning workspaces; renumbering stays with those changes.
 A member's claims come only from change records in its own contribution, not from
 delivered records a verified synchronization brought into it.
 
+## Merge queue
+
+`queue` composes the lifecycle and maintenance operations into the recommended
+round-by-round cadence; the lifecycle still has seven operations. It runs each
+operation as its own process with the engine that operation would use: an
+installed Skill runs its own engine, and a self-hosting repository runs the engine
+of the workspace the operation acts in. Receipts, operation records, publication
+bindings, batch locks and authorization stay with those operations. The queue
+acts only under the `--actor` and `--source` it is given and renders every commit
+message it causes from the caller's `--message-template`.
+
+A pass discovers clean member workspaces that hold passing ready evidence on their
+current tip, descend from the batch base and are not admitted, pending or initially
+named in another open batch. With none, or while another process holds a batch
+lock, it waits. Otherwise it opens a batch through `batch-open` with the first in
+branch order, a stacked member after its parent, admits each other one through
+`batch-admit`, and skips a member whose admission conflicts or is refused,
+withdrawing a conflicting merge. It synchronizes a batch whose base the delivery
+branch has passed, then runs `final --deliver`; while final runs it gathers members
+that pass ready into a next batch on the same base. A passing final whose
+publication fails is retried through `batch-deliver` with bounded doubling delays.
+After delivery it synchronizes every remaining open member that no open batch holds
+through `workspace-sync`, reports conflicts unresolved, and runs `cleanup
+--all-delivered`. Ready runs only with `--ready`, for members it synchronized to a
+new commit, since synchronization voids the ready evidence of the earlier tip.
+A tip whose gate or final failed is not qualified again.
+
+`signetum/queue/lock` admits one queue per repository. `signetum/queue/state.json`
+names the queue's batch, written before `batch-open`, the next batch, members
+skipped at their tip and the frozen publication message. A restarted queue resumes
+that batch: it withdraws a pending admission an interruption left, reuses a passing
+final for publication, and completes synchronization and cleanup after a delivery
+it already published.
+
+`maintenance admission-withdraw --batch <batch> --tip <member-tip>` withdraws a
+pending admission of that exact tip that produced no commit. Before any Git effect
+it writes the pending operation's summary under
+`signetum/retired/<batch>/withdrawn-operation-<id>.json`; it then aborts the open
+merge, removes the pending operation and clears the batch's pending admissions,
+leaving the batch clean at its earlier tip. It refuses another tip, a committed
+admission and any other open merge.
+
 ## Final review and publication
 
 Final rejects Proposed decisions added or modified within the declared decision

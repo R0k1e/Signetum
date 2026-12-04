@@ -149,6 +149,11 @@ def utility_failure(operation: str, error: Exception, **fields: object) -> int:
     return EXIT_CODES[status]
 
 
+def error_category(error: Exception) -> tuple[OperationStatus, str]:
+    """The result status and supported next action for an operation's failure."""
+    return _error_category(error)
+
+
 def _error_category(error: Exception) -> tuple[OperationStatus, str]:
     if isinstance(error, OperationError):
         return error.status, error.expected
