@@ -3,7 +3,7 @@
 This file records user-visible Signetum releases. Earlier RepoSeal entries retain
 their original release history. Git and accepted change records retain reasoning.
 
-## Unreleased
+## 0.12.0 - 2026-12-04
 
 - `queue` delivers what passed ready, round by round, as a merge queue: each
   pass opens a batch with every clean member whose tip passed ready, admits the
