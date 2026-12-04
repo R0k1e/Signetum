@@ -7,11 +7,9 @@ import sys
 from pathlib import Path
 
 import pytest
-from signetum import lifecycle, lifecycle_validation, runtime_identity, workspace_operations
-from signetum import worktrunk as wt
+from native_tools import patch_native_tools
+from signetum import runtime_identity
 from signetum.git import git_output
-from signetum.operations import InfrastructureError
-from signetum.workspaces import branch_name
 
 
 @pytest.fixture
@@ -66,86 +64,7 @@ def local_repository(tmp_path, monkeypatch, consumer_engine):
     git_output(root, "add", ".")
     git_output(root, "commit", "-m", "base")
 
-    def native_worktrunk(repository, arguments, *, json_output=False):
-        del json_output
-        if arguments[0] == "list":
-            items = []
-            for block in git_output(root, "worktree", "list", "--porcelain").split("\n\n"):
-                fields = dict(line.split(" ", 1) for line in block.splitlines() if " " in line)
-                branch = fields.get("branch", "").removeprefix("refs/heads/")
-                if not branch:
-                    continue
-                path = Path(fields["worktree"])
-                items.append(
-                    {
-                        "branch": branch,
-                        "head": {"sha": fields["HEAD"]},
-                        "worktree": {
-                            "path": str(path),
-                            "changes": {
-                                "modified": bool(git_output(path, "status", "--porcelain")),
-                            },
-                        },
-                    }
-                )
-            return {"schema": 2, "items": items}
-        destination = None
-        if arguments[0] == "--config-set":
-            destination = Path(json.loads(arguments[1].split("=", 1)[1]))
-            arguments = arguments[2:]
-        if arguments[0] == "switch":
-            branch = arguments[arguments.index("--create") + 1]
-            base = arguments[arguments.index("--base") + 1]
-            assert destination is not None
-            path = destination
-            path.parent.mkdir(parents=True, exist_ok=True)
-            assert "--no-hooks" in arguments and "--no-cd" in arguments
-            git_output(root, "worktree", "add", "-b", branch, str(path), base)
-            return {}
-        assert arguments[0] == "remove"
-        assert {"--foreground", "--no-hooks", "--force-delete"} <= set(arguments)
-        path = Path(arguments[-2])
-        branch = branch_name(path)
-        git_output(
-            root, "worktree", "remove", *(("--force",) if "--force" in arguments else ()), str(path)
-        )
-        git_output(root, "branch", "-D", branch)
-        return [
-            {
-                "kind": "worktree",
-                "branch": branch,
-                "path": str(path),
-                "branch_outcome": "deleted",
-                "branch_checked_out_at": None,
-            }
-        ]
-
-    def native_preparation(repository, command, **kwargs):
-        result = subprocess.run(
-            command,
-            cwd=repository,
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=kwargs["timeout_seconds"],
-        )
-        if result.returncode:
-            raise InfrastructureError(
-                f"fixture preparation exited {result.returncode}: {result.stdout}{result.stderr}"
-            )
-        return result
-
-    monkeypatch.setattr(wt, "worktrunk", native_worktrunk)
-    monkeypatch.setattr(wt, "run_tool", native_preparation)
-    # These lightweight scenarios simulate an older runtime without local verdicts.
-    monkeypatch.setattr(
-        workspace_operations,
-        "install_commit_check",
-        lambda worktree: {"status": "skipped", "cause": "fixture scenario"},
-    )
-    monkeypatch.setattr(workspace_operations, "activate_commit_check", lambda worktree: [])
-    monkeypatch.setattr(lifecycle, "require_checked_commits", lambda *args, **kwargs: None)
-    monkeypatch.setattr(lifecycle_validation, "require_checked_commits", lambda *args: None)
+    patch_native_tools(root, monkeypatch.setattr)
     return root, state
 
 

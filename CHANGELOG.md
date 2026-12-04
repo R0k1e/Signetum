@@ -3,6 +3,22 @@
 This file records user-visible Signetum releases. Earlier RepoSeal entries retain
 their original release history. Git and accepted change records retain reasoning.
 
+## Unreleased
+
+- `queue` delivers what passed ready, round by round, as a merge queue: each
+  pass opens a batch with every clean member whose tip passed ready, admits the
+  others, skips and reports a member whose admission conflicts or is refused,
+  runs `final --deliver`, gathers members that pass ready during that final into
+  the next batch, synchronizes the remaining members and runs cleanup. It needs
+  `--actor`, `--source`, `--target` and a `--message-template` for the commits it
+  causes, runs one pass with `--once` or repeats until stopped, retries a failed
+  publication without rerunning final, runs one queue per repository and resumes
+  its batch after an interruption. `--ready` reruns ready in members it
+  synchronized.
+- `maintenance admission-withdraw --batch <batch> --tip <member-tip>` withdraws
+  a conflicting admission that produced no commit, leaving the batch clean
+  without abandoning it.
+
 ## 0.11.0 - 2026-12-04
 
 - `maintenance leftovers` also lists linked worktrees in detached HEAD state,

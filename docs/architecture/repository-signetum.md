@@ -64,8 +64,8 @@ Foreign checkout engines cannot open consumer batches. Normal commands verify
 the installed environment and supported project contracts; they never install or
 repair tooling. The application environment is not the engine environment. The launcher forwards arguments unchanged; `commands` owns the sole public
 registry used by CLI/help and installed acceptance. Seven lifecycle operations
-are direct; `change`, `test`, `check`, `adopt` and `maintenance` own auxiliary
-work. No public lifecycle/protocol namespace or validate alias remains. Bootstrap
+are direct; `queue` composes them into the merge-queue cadence; `change`, `test`,
+`check`, `adopt` and `maintenance` own auxiliary work. No public lifecycle/protocol namespace or validate alias remains. Bootstrap
 setup, identity and explicit updates are declared alongside the command table.
 `identity` reports complete Skill and actual engine identities.
 `scripts/distribution.py` owns `install` and `update`. Both read published GitHub

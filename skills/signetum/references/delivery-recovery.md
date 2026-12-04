@@ -26,7 +26,8 @@ cause. An invalid current record refuses with its path and cause.
 Show the approved outcomes, standing answers, accepted decision changes,
 evidence, test changes and their effect on coverage, and unfinished work before
 explicitly authorized delivery. Source journals and
-admitted receipts remain bound to that exact review.
+admitted receipts remain bound to that exact review. With the owner's delivery
+authorization, [`queue`](#merge-queue) runs this cadence by default.
 
 When another batch delivers first, run `maintenance workspace-sync --message-file <path>`
 in the open batch. It merges the new delivery tip, advances the recorded batch base,
@@ -171,6 +172,69 @@ Ordinary Git merges keep project hooks enabled. `commit-tree` publication runs
 the project `commit-msg` hook and fails closed if that hook rejects or changes
 the frozen message. Follow the project's commit convention; do not invent a
 release subject from the delivery stage.
+
+## Merge queue
+
+`queue` runs that cadence over the operations above; it is not another lifecycle
+operation and bypasses none of their checks. Run it from the delivery checkout with
+the owner's delivery authorization:
+
+```text
+queue --actor <owner> --source <authorization> --target <delivery-worktree>
+      --message-template <path> [--once] [--interval <seconds>] [--ready]
+      [--push-retries <n>] [--retry-delay <seconds>]
+```
+
+Without a non-empty `--actor` and `--source` it refuses before any effect; it never
+infers authority. Every commit it causes takes a message rendered from the template:
+`${operation}` is `admit`, `deliver` or `sync`, and `${member}`, `${members}`,
+`${batch}` and `${subject}` (the member's tip subject, or the subjects of the
+delivered members) fill the rest; `$$` writes `$`. A file without placeholders is
+used as is, and an unknown placeholder refuses. Follow the project's convention.
+
+Each pass:
+
+1. Finds open member workspaces that are clean, descend from the batch base, hold
+   passing ready evidence on their current tip and are not in another open batch.
+2. Waits when there is none, or while another process holds a batch lock, such
+   as a running final.
+3. Opens a batch with `batch-open` and the first of them, in branch order with a
+   stacked member after its parent, and admits each other one with `batch-admit`.
+   A member whose admission conflicts is skipped and its merge withdrawn with
+   `maintenance admission-withdraw`; a refused member is skipped. Both are reported
+   with their cause and not retried until their tip changes.
+4. Merges a delivery that landed meanwhile with the batch's `workspace-sync`, then
+   runs `final --deliver`. While final runs, members that pass ready open the next
+   batch on the same base. When final passed and publication failed, it retries
+   `batch-deliver` with doubling delays, without rerunning final.
+5. After delivery, runs `workspace-sync` in every remaining open member that no
+   open batch holds, reporting conflicts without resolving them, and
+   `maintenance cleanup --all-delivered`. With `--ready` it reruns ready in members
+   it synchronized to a new commit; otherwise their owners run ready again.
+
+`--once` stops after one pass; otherwise passes repeat every `--interval` seconds
+(default 60), and immediately after a delivery. The next pass delivers a batch the
+previous final gathered. A failed gate or final is not rerun on the same tip: fix
+a member and run ready, and the queue admits its new tip, or fix a combination
+defect in the batch. SIGINT or SIGTERM stops it after the current operation. Each
+pass prints one structured result with `outcome` (`delivered`, `waiting`,
+`blocked`, `batch_failed`, `final_failed`, `publication_failed` or `stopped`),
+`admitted`, `skipped`, `next_batch`, `synchronized`, `sync_conflicts`, `cleanup`
+and `next`.
+
+One queue runs per repository; a second refuses and names the holder. The queue
+records its batch before opening it. A killed queue leaves no batch, or a batch the
+operations above recover; started again, it resumes that batch, withdraws an
+admission the interruption left open and finishes a publication or the
+synchronization and cleanup after it.
+
+`maintenance admission-withdraw --batch <batch> --tip <member-tip>` withdraws the
+pending admission of that exact tip when it produced no commit. It keeps a
+retirement record before any Git effect, aborts its open merge, removes the pending
+operation and releases the members pending after it, leaving the batch clean at its
+earlier tip. A committed admission, another tip or another open merge refuses. Use
+it by hand when a conflicting member should wait for a later batch instead of being
+resolved in this one.
 
 ## Continue an open batch after a Skill update
 

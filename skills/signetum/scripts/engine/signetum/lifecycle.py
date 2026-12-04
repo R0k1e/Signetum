@@ -34,6 +34,7 @@ from signetum.delivery import publish_batch
 from signetum.engine_pin import opening_engine, require_batch_engine
 from signetum.evidence.receipts import ValidationSelection
 from signetum.gate_records import (
+    clear_pending_admissions,
     forget_failures,
     pending_admissions,
     record_pending_admissions,
@@ -68,7 +69,9 @@ from signetum.operation_records import (
     preflight_merge_message,
     read_message_file,
     read_message_files,
+    record_withdrawal,
     remember_continuation,
+    remove_pending_operation,
     replace_pending_message,
     require_project_commit_message,
     require_project_commit_messages,
@@ -355,6 +358,16 @@ def _admission_evidence(member: Path, tip: str, manifest: RepositoryManifest) ->
             except AdmissionError:
                 continue
         raise missing
+
+
+def ready_evidence(member: Path) -> str | None:
+    """The passing ready receipt admission would bind for the member's current tip, if any."""
+
+    try:
+        tip = _git(member, "rev-parse", "HEAD")
+        return _admission_evidence(member, tip, load_manifest(member / "signetum.toml"))
+    except (OperationError, ValueError, GitError, OSError):
+        return None
 
 
 def _evidence_at(member: Path, base: str, commit: str, manifest: RepositoryManifest) -> str:
@@ -719,6 +732,99 @@ def _continue_batch_held(
     committed = _git(batch, "rev-parse", "HEAD")
     _complete_operation(batch, intent_from_document(pending), committed)
     return _finish_batch_merge(batch, committed, other, preparation, static, repaired)
+
+
+def withdraw_admission(batch: Path, tip: str) -> dict[str, object]:
+    """Withdraw the pending admission of ``tip`` that produced no commit, exclusively."""
+
+    with _exclusive_batch(batch):
+        return _withdraw_held(batch, tip)
+
+
+def _withdraw_held(batch: Path, tip: str) -> dict[str, object]:
+    if re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", tip) is None:
+        raise AdmissionError("admission withdrawal requires the member tip as a full commit")
+    require_batch_engine(batch)
+    branch = _branch(batch)
+    if read_record(_state_root(batch), branch).kind != "batch":
+        raise AdmissionError(f"admission withdrawal requires a batch workspace: {branch}")
+    head = _git(batch, "rev-parse", "HEAD")
+    open_merge = run_git(batch, "rev-parse", "--verify", "--quiet", "MERGE_HEAD")
+    merging = open_merge.stdout.strip() if open_merge.returncode == 0 else None
+    pending = [
+        document
+        for document in load_index(batch).by_id.values()
+        if document.get("status") == "pending"
+        and document.get("branch") == branch
+        and document.get("kind") == "admission"
+    ]
+    matching = [document for document in pending if document.get("source") == tip]
+    if not matching:
+        if merging is not None:
+            raise AdmissionError(
+                f"the open merge in {batch} is not a pending admission of {tip}",
+                expected=f"inspect status in {batch}; finish other merges with batch-continue",
+            )
+        if any(
+            document.get("status") == "completed"
+            and document.get("branch") == branch
+            and document.get("kind") == "admission"
+            and document.get("source") == tip
+            for document in load_index(batch).by_id.values()
+        ):
+            raise AdmissionError(
+                f"the admission of {tip} is already committed; a committed admission stays",
+                expected="leave it admitted, or follow the delivery and recovery reference",
+            )
+        return {
+            "schema_version": 1,
+            "status": "absent",
+            "batch": str(batch),
+            "batch_branch": branch,
+            "batch_commit": head,
+            "source": tip,
+        }
+    if len(matching) != 1:
+        raise AdmissionError("conflicting pending operations claim one admission")
+    document = matching[0]
+    if document.get("before") != head:
+        raise AdmissionError(
+            "the pending admission does not start at the batch tip",
+            expected=f"inspect status in {batch}; finish the merge with batch-continue",
+        )
+    if merging is not None and merging != tip:
+        raise AdmissionError(f"the open merge in {batch} merges {merging}, not {tip}")
+    released = [str(item) for item in pending_admissions(batch, branch)]
+    record = record_withdrawal(
+        batch,
+        document,
+        {
+            "status": "withdrawn",
+            "withdrawn_at": datetime.now(UTC).isoformat(),
+            "released_pending": released,
+        },
+    )
+    if merging is not None:
+        aborted = run_git(batch, "merge", "--abort")
+        if aborted.returncode:
+            raise AdmissionError(aborted.stderr.strip() or "cannot abort the open admission merge")
+    if _git(batch, "rev-parse", "HEAD") != head:
+        raise AdmissionError("withdrawal moved the batch tip")
+    _require_clean(batch)
+    remove_pending_operation(batch, str(document["id"]))
+    clear_pending_admissions(batch, branch)
+    return {
+        "schema_version": 1,
+        "status": "withdrawn",
+        "batch": str(batch),
+        "batch_branch": branch,
+        "batch_commit": head,
+        "source": tip,
+        "member": document.get("member"),
+        "aborted_merge": merging is not None,
+        "released_pending": released,
+        "record": str(record),
+    }
 
 
 def _require_modern_continuation(
