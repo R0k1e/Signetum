@@ -3,7 +3,7 @@
 This file records user-visible Signetum releases. Earlier RepoSeal entries retain
 their original release history. Git and accepted change records retain reasoning.
 
-## 0.11.0 - 2026-12-04
+## Unreleased
 
 - `queue` delivers what passed ready, round by round, as a merge queue: each
   pass opens a batch with every clean member whose tip passed ready, admits the
@@ -18,6 +18,9 @@ their original release history. Git and accepted change records retain reasoning
 - `maintenance admission-withdraw --batch <batch> --tip <member-tip>` withdraws
   a conflicting admission that produced no commit, leaving the batch clean
   without abandoning it.
+
+## 0.11.0 - 2026-12-04
+
 - `maintenance leftovers` also lists linked worktrees in detached HEAD state,
   such as one created with `git worktree add --detach` to pin a source
   snapshot, as `detached_checkout`. Every checkout row now states whether
