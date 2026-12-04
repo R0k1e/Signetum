@@ -29,12 +29,20 @@ def local_repository(tmp_path, monkeypatch, consumer_engine):
     git_output(root, "config", "user.email", "workspace@example.invalid")
     state = tmp_path / "preparation"
     state.mkdir()
+    # Concurrent readies prepare at once: count under a lock and publish by rename so
+    # no update is lost and no reader sees a truncated counter.
     command = [
         sys.executable,
         "-c",
-        "from pathlib import Path; import sys; p=Path(sys.argv[1]); "
-        "n=p/'attempts'; n.write_text(str(int(n.read_text())+1) if n.exists() else '1'); "
-        "sys.exit(13 if (p/'fail').exists() else 0)",
+        "import fcntl, os, sys\n"
+        "from pathlib import Path\n"
+        "p = Path(sys.argv[1]); n = p / 'attempts'\n"
+        "with open(p / 'attempts.lock', 'w') as lock:\n"
+        "    fcntl.flock(lock, fcntl.LOCK_EX)\n"
+        "    count = int(n.read_text()) + 1 if n.exists() else 1\n"
+        "    (p / 'attempts.tmp').write_text(str(count))\n"
+        "    os.replace(p / 'attempts.tmp', n)\n"
+        "sys.exit(13 if (p/'fail').exists() else 0)\n",
         str(state),
     ]
     (root / "signetum.toml").write_text(

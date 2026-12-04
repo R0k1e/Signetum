@@ -1,0 +1,34 @@
+[change]
+schema_version = 2
+id = "atomic-test-counter"
+
+[change.source]
+kind = "human_direction"
+summary = "The 0.11.0 release final failed test_concurrent_readies_of_one_key_build_it_once on its first attempt and its retry. The shared test:prepare fixture command counts its runs in a preparation-state attempts file by reading it and rewriting it in place, so a prepare running concurrently in another ready, or the test polling the counter, can read the truncated empty file and fail with ValueError. The race is in the test fixture, not in the engine."
+
+[change.contract]
+version = 1
+approved_base = "30ae228e614f84d128c919cd3001d8e6804b9fb8" # pragma: allowlist secret
+
+[[change.contract.requirements]]
+id = "COUNTER-001"
+outcome = "The fixture's test:prepare command increments its attempts counter atomically: concurrent prepares never lose an update and a reader never sees a partial or empty counter. What the tests assert about attempts, builds and concurrency is unchanged."
+acceptance = [
+    "The counter is incremented under an exclusive lock and replaced by rename.",
+    "test_concurrent_readies_of_one_key_build_it_once passes repeatedly under parallel load, and the engine pytest shard passes.",
+]
+
+[change.contract.autonomy]
+allowed = ["Change only the test fixture's prepare command in tests/conftest.py and run focused tests and ready."]
+requires_confirmation = ["Engine behavior, assertion, skip or threshold changes."]
+
+[[change.execution.steps]]
+id = "STEP-001"
+requirements = ["COUNTER-001"]
+action = "Make the fixture counter update locked and rename-based, stress the concurrent test and run ready."
+
+[change.approval]
+actor = "R0k1e"
+recorded_at = 2026-12-04
+statement = "The owner directed releasing Signetum once done; a root-cause fix of the racy prepare counter in the test fixture is within that direction."
+source = "coordinating session 2026-12-04: owner instructed to release Signetum; the release final hit a race in test_concurrent_readies_of_one_key_build_it_once"
