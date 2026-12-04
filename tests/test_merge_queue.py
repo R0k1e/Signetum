@@ -2,6 +2,7 @@
 
 import json
 import os
+import signal
 import string
 import subprocess
 import sys
@@ -313,3 +314,181 @@ def test_withdrawal_leaves_the_batch_clean_for_the_next_admission(repository):
     assert branches(admitted["admitted"]) == ["change/third"]
     with pytest.raises(AdmissionError, match="already committed"):
         lifecycle.withdraw_admission(batch, git_output(third, "rev-parse", "HEAD"))
+
+
+def refusal(status: str, cause: str) -> merge_queue.Step:
+    return merge_queue.Step(2 if status == "invalid" else 3, {"status": status, "cause": cause})
+
+
+def test_refused_admissions_are_skipped_and_a_failed_final_is_reported(repository):
+    root, _ = repository
+    git_output(root, "branch", "batch/alpha")
+    ready_member(root, "alpha", "alpha.txt")
+    ready_member(root, "bravo", "bravo.txt")
+    ready_member(root, "charlie", "charlie.txt")
+    ready_member(root, "delta", "delta.txt")
+    opened: list[str] = []
+
+    def outcomes(cwd, module, arguments):
+        if arguments[:1] == ["batch-open"] and not opened:
+            # The first candidate is refused before a batch exists; the next one opens it.
+            opened.append(arguments[arguments.index("--name") + 1])
+            return refusal("invalid", "simulated refusal before opening")
+        if arguments[:1] == ["batch-admit"] and str(arguments).count("charlie"):
+            return refusal("invalid", "simulated admission refusal")
+        if arguments[:1] == ["batch-admit"] and str(arguments).count("delta"):
+            return refusal("infrastructure_error", "simulated infrastructure failure")
+        if arguments[:1] == ["final"]:
+            return refusal("failed", "simulated final failure")
+        return None
+
+    report = queue_pass(root, operations(root, outcomes))
+
+    assert opened == ["alpha-2"]
+    assert report["outcome"] == "final_failed", json.dumps(report)
+    assert report["status"] == "failed"
+    assert report["opened"] == "batch/bravo"
+    assert branches(report["admitted"]) == ["change/bravo"]
+    assert [(item["branch"], item["reason"]) for item in report["skipped"]] == [
+        ("change/alpha", "refused"),
+        ("change/charlie", "refused"),
+    ]
+    assert report["infrastructure"]["branch"] == "change/delta"
+    assert report["final"]["cause"] == "simulated final failure"
+    assert not (root / "bravo.txt").exists()
+
+
+def test_an_unreadable_state_is_reported_and_a_repeating_queue_stops_on_a_signal(repository):
+    root, _ = repository
+    state = root / ".git" / "signetum" / "queue" / "state.json"
+    state.parent.mkdir(parents=True, exist_ok=True)
+    state.write_text("not json")
+    reports: list[dict] = []
+    settings = merge_queue.Settings(
+        repository=root,
+        target=root,
+        actor="Owner",
+        source="Owner authorized the fixture queue",
+        template=TEMPLATE,
+        interval=5,
+    )
+
+    def interrupted(_seconds: float) -> None:
+        os.kill(os.getpid(), signal.SIGINT)
+
+    code = merge_queue.run(settings, operations(root), sleep=interrupted, emit=reports.append)
+
+    assert len(reports) == 1
+    assert reports[0]["outcome"] == "error"
+    assert "queue state is unreadable" in reports[0]["cause"]
+    assert code == reports[0]["exit_code"] != 0
+    state.write_text(json.dumps({"schema_version": 0}))
+    with pytest.raises(AdmissionError, match="queue state is invalid"):
+        merge_queue.Queue(settings, operations(root))._state()
+
+
+def test_a_resumed_batch_merges_a_newer_delivery_before_admitting(repository):
+    root, _ = repository
+    ready_member(root, "alpha", "shared.txt", "alpha")
+    failing = {"final": refusal("failed", "simulated final failure")}
+
+    def scripted(cwd, module, arguments):
+        return failing.get(arguments[0])
+
+    assert queue_pass(root, operations(root, scripted))["outcome"] == "final_failed"
+    batch = ops.workspace_destination(root, "batch/alpha")
+    (root / "shared.txt").write_text("main")
+    git_output(root, "add", "shared.txt")
+    git_output(root, "commit", "-m", "deliver a conflicting change")
+    git_output(root, "push", "origin", "main")
+    failing["workspace-sync"] = refusal("failed", "simulated synchronization failure")
+
+    refused = queue_pass(root, operations(root, scripted))
+
+    assert refused["outcome"] == "blocked", json.dumps(refused)
+    assert refused["cause"] == "simulated synchronization failure"
+    del failing["workspace-sync"]
+
+    conflicted = queue_pass(root, operations(root, scripted))
+
+    assert conflicted["outcome"] == "blocked", json.dumps(conflicted)
+    assert conflicted["status"] == "conflict"
+    assert "batch-continue" in conflicted["expected"]
+    pending = queue_pass(root, operations(root, scripted))
+    assert pending["outcome"] == "blocked" and "pending batch-sync" in pending["cause"]
+    (batch / "shared.txt").write_text("main and alpha")
+    git_output(batch, "add", "shared.txt")
+    lifecycle.continue_batch(batch)
+    del failing["final"]
+
+    delivered = queue_pass(root, operations(root, scripted))
+
+    assert delivered["outcome"] == "delivered", json.dumps(delivered)
+    assert (root / "shared.txt").read_text() == "main and alpha"
+
+
+def test_a_landed_gate_failure_stops_admission_and_a_new_delivery_is_merged(repository):
+    root, _ = repository
+    ready_member(root, "alpha", "alpha.txt")
+    ready_member(root, "bravo", "bravo.txt")
+    charlie = ready_member(root, "charlie", "charlie.txt")
+
+    def gate_fails_after_merge(cwd, module, arguments):
+        if arguments[:1] == ["batch-admit"] and "bravo" in str(arguments):
+            assert operation(root, cwd, module, arguments).passed
+            # Meanwhile another delivery lands; the batch merges it before final.
+            commit_file(root, "other.txt")
+            git_output(root, "push", "origin", "main")
+            return refusal("failed", "simulated batch gate failure")
+        return None
+
+    report = queue_pass(root, operations(root, gate_fails_after_merge))
+
+    assert report["outcome"] == "delivered", json.dumps(report)
+    assert branches(report["admitted"]) == ["change/alpha", "change/bravo"]
+    assert report["gate"]["branch"] == "change/bravo"
+    assert [item["outcome"] for item in report["batch_synchronizations"]] == ["synchronized"]
+    assert (root / "bravo.txt").is_file() and (root / "other.txt").is_file()
+    assert not (root / "charlie.txt").exists() and charlie.is_dir()
+
+
+def test_a_failed_withdrawal_stops_admission(repository):
+    root, _ = repository
+    ready_member(root, "alpha", "shared.txt", "alpha")
+    ready_member(root, "bravo", "shared.txt", "bravo")
+
+    def withdrawal_fails(cwd, module, arguments):
+        if arguments[:1] == ["admission-withdraw"]:
+            return refusal("failed", "simulated withdrawal failure")
+        return None
+
+    report = queue_pass(root, operations(root, withdrawal_fails))
+
+    assert report["withdrawal"]["cause"] == "simulated withdrawal failure", json.dumps(report)
+    assert report["outcome"] != "delivered"
+
+
+def test_a_failed_publication_is_reported_and_retried_by_the_next_pass(repository):
+    root, _ = repository
+    ready_member(root, "alpha", "alpha.txt")
+    pushes = {"fail": True}
+
+    def push_fails(cwd, module, arguments):
+        if arguments[:1] == ["final"]:
+            assert operation(root, cwd, "lifecycle", ["final"]).passed
+            return refusal("failed", "simulated push failure")
+        if arguments[:1] == ["batch-deliver"] and pushes["fail"]:
+            return refusal("failed", "simulated push failure")
+        return None
+
+    failed = queue_pass(root, operations(root, push_fails), push_retries=1)
+
+    assert failed["outcome"] == "publication_failed", json.dumps(failed)
+    assert failed["publication_attempts"] == 1
+    pushes["fail"] = False
+
+    retried = queue_pass(root, operations(root, push_fails))
+
+    assert retried["outcome"] == "delivered", json.dumps(retried)
+    assert "final" not in retried
+    assert (root / "alpha.txt").is_file()

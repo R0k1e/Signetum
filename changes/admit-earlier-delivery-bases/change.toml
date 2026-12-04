@@ -37,6 +37,7 @@ acceptance = ["Current instructions agree with the observed behavior; historical
 allowed = [
     "Change admission in the lifecycle owner, the admission relation in the operation record owner and the queue; adjust affected tests and add real-Git tests with throwaway repositories.",
     "Add the admission clause, amend the merge queue clause through this change's decision and reconcile the architecture, Skill, references and changelog.",
+    "Add tests for uncovered queue outcomes and the publication guard, so the release's 90% combined coverage gate, which the 0.12.0 delivery missed at 89.57%, passes.",
     "Run focused tests and ready in this member, deliver it through batch-open and final --deliver, then release 0.12.1 through docs/maintainers/releasing.md as a separate release change and update the installed Skills with update.",
 ]
 requires_confirmation = [
