@@ -3,6 +3,21 @@
 This file records user-visible Signetum releases. Earlier RepoSeal entries retain
 their original release history. Git and accepted change records retain reasoning.
 
+## Unreleased
+
+- A member whose ready passed on an earlier delivery tip is admitted into a batch
+  on the current delivery tip as it is, without `workspace-sync` or another ready.
+  The admission record keeps the batch base and records the member's own
+  delivered base; decision clauses delivered since that base are still compared,
+  a conflict stops for `batch-continue`, and final still checks the integrated
+  batch. Admission previously refused such a member with "operation base is not
+  an ancestor of the merge".
+- `queue` admits such members directly and no longer synchronizes the remaining
+  members after a delivery, so their ready evidence stays valid; `--ready`, which
+  only reran ready in members it synchronized, is removed. A resumed batch merges
+  a newer delivery before admitting more members, and a conflicting member's
+  report names how to resolve it.
+
 ## 0.12.0 - 2026-12-04
 
 - `queue` delivers what passed ready, round by round, as a merge queue: each
