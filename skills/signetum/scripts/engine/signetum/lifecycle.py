@@ -413,6 +413,24 @@ def _stable_patch_id(repository: Path, base: str, source: str) -> str:
     return stable_patch_id(repository, base, source)
 
 
+def _delivered_base(batch: Path, batch_base: str, member_tip: str, member: str) -> str:
+    """The newest delivered history ``member_tip`` holds: its merge base with the batch base.
+
+    It is the batch base for a member that holds it, and an earlier delivery tip for a
+    member whose ready passed before the delivery branch advanced; both are admissible.
+    """
+
+    found = run_git(batch, "merge-base", batch_base, member_tip)
+    if found.returncode not in (0, 1):
+        raise AdmissionError(found.stderr.strip() or "merge-base failed")
+    if found.returncode == 1 or not found.stdout.strip():
+        raise AdmissionError(
+            f"member {member} shares no history with the batch base {batch_base}",
+            expected="open the member from the delivery branch",
+        )
+    return found.stdout.strip()
+
+
 def _proposal_paths(repository: Path) -> tuple[str, ...]:
     """Find affected proposals in the same committed snapshots as the hook."""
     return proposal_paths(
@@ -522,6 +540,7 @@ def _admit_held(
             batch, member, read_record(_state_root(member), member_branch), member_tip
         )
         batch_base = _recorded_base(batch)
+        delivered_base = _delivered_base(batch, batch_base, member_tip, member_branch)
         require_distinct_claims(
             clause_claims(
                 member,
@@ -531,17 +550,18 @@ def _admit_held(
                 own_paths=member_contribution_paths(member, member_base, member_tip),
             ),
             # The pre-merge batch manifest only locates records; the gate reads the merged one.
+            # Changes delivered since the member's own delivered base are compared too.
             clause_claims(
                 batch,
                 load_bindings(batch / "signetum.toml").repository.changes,
-                batch_base,
+                delivered_base,
                 batch_tip,
             ),
             incoming_workspace=lambda _, name=member_branch: f"workspace {name}",
             existing_workspace=owning_workspace(batch, f"batch {batch_branch}"),
         )
         ready_evidence = _admission_evidence(member, member_tip, member_manifest)
-        patch_id = _stable_patch_id(member, batch_base, member_tip)
+        patch_id = _stable_patch_id(member, delivered_base, member_tip)
         message = messages[position]
         evidence_digest = evidence_sha256(batch, _receipt_root(member), ready_evidence)
         intent = OperationIntent(
@@ -549,7 +569,7 @@ def _admit_held(
             branch=batch_branch,
             before=batch_tip,
             source=member_tip,
-            base=batch_base,
+            base=delivered_base,
             message=message,
             attested_base=batch_base,
             parents=(batch_tip, member_tip),

@@ -115,17 +115,18 @@ def test_queue_delivers_ready_members_round_by_round(repository):
     ]
     assert first["skipped"][0]["withdrawn"] == "withdrawn"
     assert first["delivery"]["members"] == ["change/alpha", "change/charlie"]
+    assert str(bravo) in first["skipped"][0]["expected"]
+    assert "batch-continue" in first["skipped"][0]["expected"]
     assert first["next_batch"]["batch_branch"] == "batch/delta"
     assert branches(first["next_batch"]["admitted"]) == ["change/delta"]
-    assert branches(first["sync_conflicts"]) == ["change/bravo"]
-    assert [(item["branch"], item["outcome"]) for item in first["synchronized"]] == [
-        ("change/echo", "synchronized")
-    ]
+    # Remaining members stay on their tip; nothing is synchronized after delivery.
+    assert "synchronized" not in first and "sync_conflicts" not in first
     assert {"batch/alpha", "change/alpha", "change/charlie"} <= set(first["cleanup"]["removed"])
     assert (root / "shared.txt").read_text() == "alpha"
     assert (root / "charlie.txt").is_file()
     assert not alpha.exists() and not charlie.exists()
-    assert (echo / "charlie.txt").is_file()
+    assert not (echo / "charlie.txt").exists()
+    bravo_tip = git_output(bravo, "rev-parse", "HEAD")
     assert git_output(root, "log", "-1", "--format=%s") == (
         "Queue deliver change/alpha change/charlie."
     )
@@ -136,28 +137,53 @@ def test_queue_delivers_ready_members_round_by_round(repository):
     assert second["batch_branch"] == "batch/delta"
     assert [item["outcome"] for item in second["batch_synchronizations"]] == ["synchronized"]
     assert second["delivery"]["members"] == ["change/delta"]
+    assert [(item["branch"], item["reason"]) for item in second["skipped"]] == [
+        ("change/bravo", "conflict")
+    ]
     assert (root / "delta.txt").is_file() and (root / "charlie.txt").is_file()
-    assert bravo.is_dir() and run_git(bravo, "rev-parse", "--verify", "MERGE_HEAD").returncode == 0
+    assert git_output(bravo, "rev-parse", "HEAD") == bravo_tip
+    assert run_git(bravo, "rev-parse", "--verify", "MERGE_HEAD").returncode != 0
+    assert lifecycle.ready_evidence(bravo) is not None
     assert not delta.exists()
 
     third = queue_pass(root, operations(root))
 
     assert third["outcome"] == "waiting", json.dumps(third)
-    assert third["admitted"] == [] and "opened" not in third
+    assert third["admitted"] == []
+    assert [(item["branch"], item["reason"]) for item in third["skipped"]] == [
+        ("change/bravo", "conflict")
+    ]
 
 
-def test_queue_reruns_ready_in_synchronized_members_only_on_request(repository):
+def test_queue_admits_a_member_ready_on_an_earlier_delivery_tip(repository):
     root, _ = repository
+    original = git_output(root, "rev-parse", "HEAD")
     ready_member(root, "alpha", "alpha.txt")
     bravo = unready_member(root, "bravo", "bravo.txt")
 
-    report = queue_pass(root, operations(root), ready=True)
+    first = queue_pass(root, operations(root))
 
-    assert report["outcome"] == "delivered"
-    assert [(item["branch"], item["outcome"]) for item in report["ready"]] == [
-        ("change/bravo", "passed")
+    assert first["outcome"] == "delivered", json.dumps(first)
+    delivered = git_output(root, "rev-parse", "HEAD")
+    assert git_output(bravo, "merge-base", "HEAD", delivered) == original
+    assert operation(root, bravo, "lifecycle", ["ready"]).passed
+    tip = git_output(bravo, "rev-parse", "HEAD")
+
+    second = queue_pass(root, operations(root))
+
+    assert second["outcome"] == "delivered", json.dumps(second)
+    assert second["admitted"] == [
+        {
+            "branch": "change/bravo",
+            "tip": tip,
+            "admission_commit": second["admitted"][0]["admission_commit"],
+        }
     ]
-    assert lifecycle.ready_evidence(bravo) is not None
+    assert "batch_synchronizations" not in second
+    document = load_index(root).for_commit(str(second["admitted"][0]["admission_commit"]))
+    assert document is not None
+    assert document["base"] == original and document["attested_base"] == delivered
+    assert (root / "alpha.txt").is_file() and (root / "bravo.txt").is_file()
 
 
 def test_queue_waits_without_ready_members_or_while_a_batch_is_held(repository):

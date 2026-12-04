@@ -81,9 +81,9 @@ With the owner's delivery authorization, run `queue --actor <owner> --source
 delivery checkout; it is the default way to deliver. Each pass opens a batch with
 every member whose tip passed ready, skips and reports a member whose admission
 conflicts or is refused, runs `final --deliver`, admits members that pass ready
-during that final into the next batch, synchronizes the remaining members and runs
-cleanup. `--once` stops after one pass; otherwise it repeats until stopped. It never
-infers authority and runs ready only with `--ready`. Without the queue, run the
+during that final into the next batch and runs cleanup; remaining members stay on
+their tip. `--once` stops after one pass; otherwise it repeats until stopped. It never
+infers authority or runs ready. Without the queue, run the
 same operations by hand: whenever admitted members exist and no final is running,
 run final and deliver; members that pass ready meanwhile open the next batch. Never
 hold ready members for a planned set. A worker leaves a workspace only with every
@@ -129,7 +129,10 @@ Split a large change into stacked members: `workspace-open <branch> <parent-bran
 bases a member on another open member's tip, and its ready selects only its own diff.
 After a sibling batch delivers, run `maintenance workspace-sync --message-file <path>`
 in the open batch to merge the new delivery tip; members stay admitted and conflicts
-use `batch-continue`.
+use `batch-continue`. A member whose ready passed on an earlier delivery tip is
+admitted as it is: do not synchronize it or rerun ready only because the delivery
+branch moved. A conflict with the newer delivery stops its admission for
+`batch-continue`; the batch gate and final check the integration.
 Admission and that sync refuse two changes claiming one decision clause ID.
 Ready, admission, continuation and final require approved source packages, intact
 journal ancestry. Observations never block; pending observations and deferrals
