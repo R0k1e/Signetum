@@ -3,7 +3,7 @@
 This file records user-visible Signetum releases. Earlier RepoSeal entries retain
 their original release history. Git and accepted change records retain reasoning.
 
-## Unreleased
+## 0.11.0 - 2026-12-04
 
 - `maintenance leftovers` also lists linked worktrees in detached HEAD state,
   such as one created with `git worktree add --detach` to pin a source
