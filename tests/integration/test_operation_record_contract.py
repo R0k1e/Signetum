@@ -83,6 +83,9 @@ def test_a_new_record_must_hold_its_kind_relations(admitted):
     single = {**loose, "parents": [before], "tree": before_tree}
     cases = [
         ({**pending, "base": orphan, "attested_base": orphan}, "not an ancestor of the merge"),
+        # An admission's base may be earlier than the batch base it attests, never unrelated.
+        ({**pending, "attested_base": orphan}, "not an earlier tip of the batch base"),
+        ({**pending, "attested_base": source}, "not an earlier tip of the batch base"),
         ({**pending, "parents": [before, before], "source": before}, "not its second parent"),
         ({**pending, "member": None}, "admission record is invalid"),
         ({**loose, "kind": "member-sync"}, "member-sync record is invalid"),

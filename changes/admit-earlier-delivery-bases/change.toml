@@ -1,0 +1,105 @@
+[change]
+schema_version = 2
+id = "admit-earlier-delivery-bases"
+
+[change.source]
+kind = "human_direction"
+summary = "Admission recorded the batch base, the current delivery tip, as the operation base and required it to be an ancestor of both the batch and the member, so a member whose ready passed on an earlier delivery tip was refused with 'operation base is not an ancestor of the merge'. The coordinator and the queue then synchronized the member, which made a new commit and voided its ready evidence, and reran a complete ready. That rerun adds no guarantee: ready binds the member's own tip and contribution, the batch gate judges the merged increment and final runs every repository-selected shard on the integrated batch. The owner decided to admit such members without synchronization, keeping every other refusal, to make the queue use it, and to release the change as patch version 0.12.1."
+
+[change.contract]
+version = 1
+approved_base = "4719e05aa3ea09de46a5e1dd4678c94bf078da54" # pragma: allowlist secret
+
+[[change.contract.requirements]]
+id = "ADMIT-001"
+outcome = "batch-open and batch-admit admit a member whose passing ready evidence is on its current tip when its delivered base, the merge base of its tip and the batch base, is the batch base or an earlier delivery tip; no workspace-sync or new ready is needed. The admission record keeps the batch base as its attested base and records the member's delivered base as its operation base, and a written admission record must have that base as an ancestor of its attested base and the attested base as an ancestor of the batch tip before the merge. The patch identity and the decision clause comparison start at the member's delivered base, so changes delivered since then that the member never merged are compared with it. A merge conflict stops the admission for batch-continue as before. Ready evidence stays bound to the member tip and its own contribution; final still runs the complete selection on the batch and delivery checks are unchanged. A member sharing no history with the batch base, unapproved packages, broken journal ancestry, a missing ready on the tip, a stacked member whose parent tip is not admitted and two changes claiming one clause are still refused."
+acceptance = [
+    "A member that passed ready before the delivery branch advanced is admitted into a batch opened on the newer delivery tip without synchronization, its admission record names its earlier base and the batch base, and final and delivery publish it.",
+    "A member on an earlier delivery tip that conflicts with a later delivery stops at a conflict, and batch-continue completes the admission after the resolution.",
+    "A member on an earlier base whose change claims a clause that a change delivered since that base claims is refused before merging.",
+    "An admission record whose base is not an ancestor of its attested base, or whose attested base is not in the batch, is refused when written; existing refusal tests still pass.",
+]
+
+[[change.contract.requirements]]
+id = "QUEUE-002"
+outcome = "queue admits members that passed ready on an earlier delivery tip without synchronizing them. After delivery it no longer synchronizes the remaining open members; it runs cleanup --all-delivered. A member whose admission conflicts is still withdrawn, skipped and reported with its cause and the actions that resolve it. The --ready option, which only reran ready in members the queue had synchronized, is removed."
+acceptance = [
+    "A queue pass delivers a member whose ready passed on a delivery tip that a previous pass advanced, without synchronizing it or rerunning ready.",
+    "A conflicting member is skipped with its cause and resolution, its workspace is left unchanged and the queue reports no synchronization.",
+]
+
+[[change.contract.requirements]]
+id = "DOC-003"
+outcome = "SKILL.md, the delivery and recovery and work and validation references, the validation and delivery architecture and the Unreleased changelog state that a member on an earlier delivery tip is admitted without synchronization, what the admission record binds, and the queue's changed behavior."
+acceptance = ["Current instructions agree with the observed behavior; historical authorities remain unchanged."]
+
+[change.contract.autonomy]
+allowed = [
+    "Change admission in the lifecycle owner, the admission relation in the operation record owner and the queue; adjust affected tests and add real-Git tests with throwaway repositories.",
+    "Add the admission clause, amend the merge queue clause through this change's decision and reconcile the architecture, Skill, references and changelog.",
+    "Add tests for uncovered queue outcomes and the publication guard, so the release's 90% combined coverage gate, which the 0.12.0 delivery missed at 89.57%, passes.",
+    "Run focused tests and ready in this member, deliver it through batch-open and final --deliver, then release 0.12.1 through docs/maintainers/releasing.md as a separate release change and update the installed Skills with update.",
+]
+requires_confirmation = [
+    "Relaxing delivery-time checks, final selection or any refusal other than the admission base relation.",
+]
+
+[[change.contract.decisions]]
+id = "admit-earlier-delivery-bases/admit-without-sync"
+change_id = "admit-earlier-delivery-bases"
+authority = "changes/admit-earlier-delivery-bases/change.toml#decisions/admit-earlier-delivery-bases/admit-without-sync"
+parents = ["merge-queue/queue-composes-operations"]
+reason = "Requiring a member to contain the current delivery tip guarded nothing that another check does not already guard. Ready evidence binds the exact member tip and its own contribution and never covered the integration; the batch gate judges the merged increment, final runs every repository-selected shard on the integrated tree, and delivery still binds the final publication, exact source and remote base. The requirement only forced a synchronization commit, which voids the member's evidence, and a complete ready of an unchanged contribution. The merge base of the member tip and the batch base is the delivered history the member already holds; recording it as the operation base keeps the record verifiable from Git, while the attested base stays the batch base so the batch provenance chain is unchanged. A caught-up member's record is identical to before. Comparing decision clauses and computing the patch identity from that merge base keeps the clause and contribution checks the synchronization used to provide. Conflicts surface in the batch and are resolved through batch-continue or by synchronizing the member. Alternative: synchronize members automatically after each delivery; rejected because it reruns validation without new information and rewrites workspaces other agents work in. Reopen if a check is found that depends on members containing the batch base."
+
+[[change.contract.decisions.clauses]]
+id = "admit-earlier-delivery-bases/add-admit-base"
+change_id = "admit-earlier-delivery-bases"
+action = "add"
+expected = [{ id = "ADMIT-BASE-001", version = 0 }]
+authority = "changes/admit-earlier-delivery-bases/change.toml#decisions/admit-earlier-delivery-bases/admit-without-sync"
+reason = "A member that passed ready on an earlier delivery tip is admissible as it is."
+
+[[change.contract.decisions.clauses.updates]]
+id = "ADMIT-BASE-001"
+version = 1
+topic = "skill-first-development"
+scope = ["Batch admission and continuation"]
+statement = "Admission accepts a member whose passing ready evidence is on its current tip when the merge base of that tip and the batch base, the member's delivered base, is the batch base or an earlier delivery tip; the member needs no synchronization or new ready. The admission record's operation base is that delivered base and its attested base is the batch base; a written record requires the operation base to be an ancestor of the attested base, and the attested base an ancestor of the batch tip before the merge. The patch identity and the decision clause comparison start at the delivered base. Conflicts stop for batch-continue. A member sharing no history with the batch base is refused; every other admission refusal is unchanged, and final and delivery checks are unchanged."
+rationale = "Ready binds the member's own contribution and final checks the integration, so a synchronization only to contain the newest delivery adds a commit and a rerun without a guarantee."
+
+[[change.contract.decisions.clauses]]
+id = "admit-earlier-delivery-bases/queue-without-sync"
+change_id = "admit-earlier-delivery-bases"
+action = "amend"
+expected = [{ id = "MERGE-QUEUE-001", version = 1 }]
+authority = "changes/admit-earlier-delivery-bases/change.toml#decisions/admit-earlier-delivery-bases/admit-without-sync"
+reason = "The queue no longer synchronizes members that are merely behind."
+
+[[change.contract.decisions.clauses.updates]]
+id = "MERGE-QUEUE-001"
+version = 2
+topic = "skill-first-development"
+scope = ["Batch lifecycle", "Skill and CLI guidance"]
+statement = "signetum queue repeats one pass, or one with --once: it discovers open member workspaces whose current tip holds passing ready evidence, whatever earlier delivery tip they are based on, and that no other open batch admitted, opens a batch through batch-open with the first in branch order with parents first, admits each other one through batch-admit, skips and reports a member whose admission conflicts or is refused, withdrawing a conflicting merge, runs final --deliver, retries a failed publication through batch-deliver with bounded backoff, merges an advanced delivery into the batch through workspace-sync first, and after delivery runs cleanup --all-delivered without synchronizing the remaining members. It waits while no member is ready or a batch operation holds a batch lock, and does not rerun final on a tip whose final failed. It acts only under the explicit --actor and --source it is given, renders every automatic commit message from the caller's --message-template, holds one machine-local lock per repository, records its batch before opening it and resumes that batch after an interruption. It never runs ready. It is not a lifecycle operation."
+rationale = "Members on an earlier delivery tip are admissible, so synchronizing them only spends validation and changes workspaces other agents use."
+
+[[change.execution.steps]]
+id = "STEP-001"
+requirements = ["ADMIT-001"]
+action = "Record the member's delivered base in admission, relax the admission relation in the operation record owner and add real-Git tests for delivery without synchronization, a conflict through batch-continue, a concurrent clause claim and the record relation."
+
+[[change.execution.steps]]
+id = "STEP-002"
+requirements = ["QUEUE-002"]
+action = "Let the queue admit members on an earlier delivery tip, remove its member synchronization and --ready, and adjust its tests."
+
+[[change.execution.steps]]
+id = "STEP-003"
+requirements = ["DOC-003"]
+action = "Reconcile SKILL.md, the references, the architecture and the changelog, then run ready."
+
+[change.approval]
+actor = "R0k1e"
+recorded_at = 2026-12-04
+statement = "The owner decided that a member that passed ready on an earlier delivery tip is admitted without synchronization or another ready, that the queue uses this, and that the change is released as patch version 0.12.1."
+source = "coordinating session 2026-12-04: owner decided to relax the admission base rule and release it as 0.12.1"

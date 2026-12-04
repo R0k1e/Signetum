@@ -564,7 +564,6 @@ def _require_kind(repository: Path, document: Mapping[str, object]) -> None:
         "batch-sync": sync_kind is None and previous == base and attested == source,
         "admission": sync_kind is None
         and isinstance(member, str)
-        and attested == base
         and bool(document.get("ready_evidence_sha256"))
         and bool(document.get("patch_id")),
         "publication": sync_kind is None and attested == base == before and isinstance(tree, str),
@@ -573,6 +572,17 @@ def _require_kind(repository: Path, document: Mapping[str, object]) -> None:
     }[str(kind)]
     if not valid or (kind != "admission" and member is not None):
         raise AdmissionError(f"{kind} record is invalid")
+    # An admission's base is the member's delivered base: the batch base it attests,
+    # or an earlier delivery tip the member's ready passed on.
+    if (
+        kind == "admission"
+        and attested != base
+        and not (
+            _ancestor(repository, base, str(attested))
+            and _ancestor(repository, str(attested), before)
+        )
+    ):
+        raise AdmissionError("admission base is not an earlier tip of the batch base")
     if kind not in {"member-sync", "batch-sync"} and previous is not None:
         raise AdmissionError(f"{kind} record is invalid")
     if kind not in {"member-sync", "decision-mapping"} and mappings:

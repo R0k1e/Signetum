@@ -179,7 +179,15 @@ no fallback. Previously delivered intent remains protected; new intent needs its
 own change. Ordinary execution refinements cannot reduce approved outcomes.
 
 Named admission binds exact member receipt bytes, input identities and provenance.
-The identity of the engine that ran `ready` is not a member input: an engine or
+A member need not contain the batch base: its delivered base, the merge base of its
+tip and the batch base, may be an earlier delivery tip on which its ready passed, so
+it needs no synchronization or new ready. The admission record keeps the batch base
+as its attested base and the delivered base as its operation base; a new record
+requires the operation base to be an ancestor of the attested base and that an
+ancestor of the batch tip it merges into. Patch identity and decision clause
+comparison start at the delivered base. A conflict uses `batch-continue`, the
+batch gate judges the merged increment and final checks the integrated batch. A
+member sharing no history with the batch base is refused. The identity of the engine that ran `ready` is not a member input: an engine or
 manifest-schema change admitted from a sibling does not strand a ready member,
 whose tree, configuration, lockfiles and declared tools must still match exactly,
 and the batch gate then checks the merged result with the admitting engine. Run
@@ -260,27 +268,27 @@ bindings, batch locks and authorization stay with those operations. The queue
 acts only under the `--actor` and `--source` it is given and renders every commit
 message it causes from the caller's `--message-template`.
 
-A pass discovers clean member workspaces that hold passing ready evidence on their
-current tip, descend from the batch base and are not admitted, pending or initially
-named in another open batch. With none, or while another process holds a batch
-lock, it waits. Otherwise it opens a batch through `batch-open` with the first in
+A pass discovers clean, undelivered member workspaces that hold passing ready
+evidence on their current tip, whatever earlier delivery tip they are based on, and
+are not admitted, pending or initially named in another open batch. With none, or
+while another process holds a batch lock, it waits. A resumed batch with admitted
+members first merges a delivery that passed its base. Otherwise it opens a batch through `batch-open` with the first in
 branch order, a stacked member after its parent, admits each other one through
 `batch-admit`, and skips a member whose admission conflicts or is refused,
-withdrawing a conflicting merge. It synchronizes a batch whose base the delivery
+withdrawing a conflicting merge and naming the resolutions. It synchronizes a batch whose base the delivery
 branch has passed, then runs `final --deliver`; while final runs it gathers members
 that pass ready into a next batch on the same base. A passing final whose
 publication fails is retried through `batch-deliver` with bounded doubling delays.
-After delivery it synchronizes every remaining open member that no open batch holds
-through `workspace-sync`, reports conflicts unresolved, and runs `cleanup
---all-delivered`. Ready runs only with `--ready`, for members it synchronized to a
-new commit, since synchronization voids the ready evidence of the earlier tip.
+After delivery it runs `cleanup --all-delivered`; remaining members stay on their
+tip with their ready evidence, since synchronization would void it. The queue never
+runs ready.
 A tip whose gate or final failed is not qualified again.
 
 `signetum/queue/lock` admits one queue per repository. `signetum/queue/state.json`
 names the queue's batch, written before `batch-open`, the next batch, members
 skipped at their tip and the frozen publication message. A restarted queue resumes
 that batch: it withdraws a pending admission an interruption left, reuses a passing
-final for publication, and completes synchronization and cleanup after a delivery
+final for publication, and completes cleanup after a delivery
 it already published.
 
 `maintenance admission-withdraw --batch <batch> --tip <member-tip>` withdraws a

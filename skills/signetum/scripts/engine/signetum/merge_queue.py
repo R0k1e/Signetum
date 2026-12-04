@@ -141,7 +141,6 @@ class Settings:
     template: string.Template
     once: bool = False
     interval: float = 60.0
-    ready: bool = False
     push_retries: int = 3
     retry_delay: float = 5.0
 
@@ -441,9 +440,17 @@ class Queue:
             blocked = self._recover(report, batch)
             if blocked is not None:
                 return blocked
+            head = git_output(batch.path, "rev-parse", "HEAD")
+            if read_record(self.root, batch.branch).base != delivered and self._admissions(
+                batch.branch, head
+            ):
+                # Merge the delivery before admitting more, so a member that conflicts
+                # with it stops at its own admission rather than at this synchronization.
+                blocked = self._sync_batch(report, batch, delivered)
+                if blocked is not None:
+                    return blocked
         claimed = self._claimed(batches, batch.branch if batch else None)
-        base = batch.record.base if batch else delivered
-        candidates = self._candidates(workspaces, claimed, base, delivered, state, batch)
+        candidates = self._candidates(workspaces, claimed, delivered, state, batch)
         if batch is None:
             if not candidates:
                 return report.finish(
@@ -541,12 +548,14 @@ class Queue:
         self,
         workspaces: list[Workspace],
         claimed: set[str],
-        base: str,
         delivered: str,
         state: dict[str, object],
         batch: Workspace | None,
     ) -> list[Workspace]:
-        """Clean members holding ready evidence on a tip admission into ``base`` accepts."""
+        """Clean, undelivered members holding ready evidence on their tip.
+
+        A member whose ready passed on an earlier delivery tip is admitted as it is.
+        """
 
         skipped = self._skipped(state)
         batch_head = git_output(batch.path, "rev-parse", "HEAD") if batch else None
@@ -555,9 +564,8 @@ class Queue:
             if member.record.kind != "member" or member.branch in claimed:
                 continue
             head = member.head
-            if self._ancestor(head, delivered) or not self._ancestor(base, head):
-                # Delivered already, or cut before the batch base: synchronization comes first.
-                continue
+            if self._ancestor(head, delivered):
+                continue  # Delivered already.
             if batch_head is not None and self._ancestor(head, batch_head):
                 continue
             remembered = skipped.get(member.branch)
@@ -711,7 +719,16 @@ class Queue:
                 member.branch,
                 member.head,
                 "conflict",
-                {**step.cause(), "withdrawn": withdrawn.document.get("outcome")},
+                {
+                    **step.cause(),
+                    "withdrawn": withdrawn.document.get("outcome"),
+                    # The merge was withdrawn, so the admission's own recovery no longer applies.
+                    "expected": (
+                        f"resolve it in a batch: batch-admit --batch <batch> --member "
+                        f"{member.path}, resolve, then batch-continue; or run maintenance "
+                        f"workspace-sync in {member.path}, resolve, and run ready there"
+                    ),
+                },
             )
             return True
         head = git_output(batch.path, "rev-parse", "HEAD")
@@ -853,8 +870,8 @@ class Queue:
     def _gather(self, report: Report, state: dict[str, object], current: Workspace) -> None:
         """Admit members that pass ready while final runs into the next batch.
 
-        The next batch is based on the same delivery tip as the running one, so its
-        members need no synchronization; it merges that delivery before its own final.
+        The next batch is based on the same delivery tip as the running one; it merges
+        that delivery before its own final.
         """
 
         workspaces = self._workspaces()
@@ -870,8 +887,7 @@ class Queue:
         ):
             return
         claimed = self._claimed(batches, following.branch if following else None)
-        base = following.record.base if following else current.record.base
-        candidates = self._candidates(workspaces, claimed, base, delivered, state, following)
+        candidates = self._candidates(workspaces, claimed, delivered, state, following)
         if not candidates:
             return
         if following is None:
@@ -977,7 +993,12 @@ class Queue:
         batch: Workspace,
         delivery: dict[str, object] | None,
     ) -> Report:
-        """Synchronize every remaining open member no open batch holds, then clean up."""
+        """Clean up after a delivery.
+
+        Remaining members stay on their tip: one whose ready passed on an earlier
+        delivery tip is admitted as it is, so synchronizing it would only void that
+        evidence.
+        """
 
         state["phase"] = "delivered"
         self._save(state)
@@ -995,55 +1016,6 @@ class Queue:
                 )
             ),
         }
-        workspaces = self._workspaces()
-        claimed = self._claimed(self._open_batches(workspaces, delivered), None)
-        synchronized: list[dict[str, object]] = []
-        conflicts: list[dict[str, object]] = []
-        readied: list[dict[str, object]] = []
-        members = [item for item in workspaces if item.record.kind == "member"]
-        for member in self._ordered(members):
-            if member.branch in claimed or self._ancestor(member.head, delivered):
-                continue
-            if not self._clean(member.path):
-                synchronized.append(
-                    {"branch": member.branch, "outcome": "skipped", "cause": "uncommitted changes"}
-                )
-                continue
-            step = self._run(
-                member.path,
-                "maintenance",
-                ["workspace-sync"],
-                message=self._message(
-                    "sync",
-                    member=member.branch,
-                    members=member.branch,
-                    batch=batch.branch,
-                    subject=self._subject(delivered),
-                ),
-            )
-            head = git_output(member.path, "rev-parse", "HEAD")
-            if step.status == "conflict":
-                conflicts.append(
-                    {"branch": member.branch, "worktree": str(member.path), **step.cause()}
-                )
-                continue
-            synchronized.append(
-                {
-                    "branch": member.branch,
-                    "outcome": step.document.get("outcome") if step.passed else "refused",
-                    "tip": head,
-                    **({} if step.passed else step.cause()),
-                }
-            )
-            if self.settings.ready and step.passed and head != member.head:
-                ready = self._run(member.path, "lifecycle", ["ready"])
-                readied.append(
-                    {"branch": member.branch, "tip": head, **ready.cause(), "outcome": ready.status}
-                )
-        report.fields["synchronized"] = synchronized
-        report.fields["sync_conflicts"] = conflicts
-        if self.settings.ready:
-            report.fields["ready"] = readied
         cleanup = self._run(self.settings.target, "maintenance", ["cleanup", "--all-delivered"])
         report.fields["cleanup"] = {
             "status": cleanup.status,
@@ -1133,8 +1105,9 @@ def _parser() -> argparse.ArgumentParser:
         prog="queue",
         description=(
             "Deliver what passed ready, round by round: open a batch with the ready members, "
-            "admit the others, run final --deliver, synchronize the remaining members and "
-            "clean up. Members whose admission conflicts or is refused are skipped and "
+            "admit the others, run final --deliver and clean up. Members that passed ready on "
+            "an earlier delivery tip are admitted as they are. Members whose admission "
+            "conflicts or is refused are skipped and "
             "reported. Authority is only the --actor and --source given."
         ),
     )
@@ -1156,11 +1129,6 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--once", action="store_true", help="Stop after one pass.")
     parser.add_argument(
         "--interval", type=float, default=60.0, help="Seconds between passes (default 60)."
-    )
-    parser.add_argument(
-        "--ready",
-        action="store_true",
-        help="Rerun ready in members the queue synchronized to a new commit.",
     )
     parser.add_argument(
         "--push-retries",
@@ -1193,7 +1161,6 @@ def settings_from(repository: Path, supplied: Sequence[str]) -> Settings:
         template=load_template(parsed.message_template),
         once=parsed.once,
         interval=parsed.interval,
-        ready=parsed.ready,
         push_retries=parsed.push_retries,
         retry_delay=parsed.retry_delay,
     )

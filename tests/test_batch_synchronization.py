@@ -359,6 +359,78 @@ def test_sync_refuses_a_clause_identity_the_delivered_sibling_claims(
     assert git_output(batch_b, "rev-parse", "HEAD") == before
 
 
+def test_a_member_ready_on_an_earlier_delivery_tip_is_admitted_without_sync(repository):
+    root, _ = repository
+    original = git_output(root, "rev-parse", "HEAD")
+    first = ready_member(root, "first", "first.txt")
+    late = ready_member(root, "late", "late.txt")
+    late_tip = git_output(late, "rev-parse", "HEAD")
+    deliver(root, open_batch(root, first))
+    delivered = git_output(root, "rev-parse", "HEAD")
+
+    batch = open_batch(root, late)
+
+    assert git_output(late, "rev-parse", "HEAD") == late_tip
+    assert lifecycle._recorded_base(batch) == delivered
+    admission = git_output(batch, "rev-parse", "HEAD")
+    document = load_index(batch).for_commit(admission)
+    assert document is not None and document["kind"] == "admission"
+    assert document["base"] == original and document["attested_base"] == delivered
+    assert git_output(batch, "show", "-s", "--format=%P", admission).split() == [
+        delivered,
+        late_tip,
+    ]
+    deliver(root, batch)
+    assert (root / "first.txt").is_file() and (root / "late.txt").is_file()
+
+
+@pytest.mark.parametrize("manual_commit", [False, True])
+def test_a_member_on_an_earlier_delivery_tip_conflicts_into_batch_continue(
+    repository, manual_commit
+):
+    root, _ = repository
+    original = git_output(root, "rev-parse", "HEAD")
+    first = ready_member(root, "first", "shared.txt", "first")
+    late = ready_member(root, "late", "shared.txt", "late")
+    deliver(root, open_batch(root, first))
+    delivered = git_output(root, "rev-parse", "HEAD")
+
+    with pytest.raises(MergeConflict) as conflict:
+        open_batch(root, late)
+
+    assert "batch-continue" in conflict.value.expected
+    batch = ops.workspace_destination(root, "batch/late")
+    (batch / "shared.txt").write_text("first and late")
+    git_output(batch, "add", "shared.txt")
+    if manual_commit:
+        git_output(batch, "commit", "--no-edit")
+    continued = lifecycle.continue_batch(batch)
+    tip = git_output(batch, "rev-parse", "HEAD")
+    assert continued["batch_commit"] == tip
+    document = load_index(batch).for_commit(tip)
+    assert document is not None and document["kind"] == "admission"
+    assert document["base"] == original and document["attested_base"] == delivered
+    deliver(root, batch)
+    assert (root / "shared.txt").read_text() == "first and late"
+
+
+def test_admission_compares_clauses_delivered_since_the_member_base(repository):
+    root, _ = repository
+    first = ready_member(root, "first", "first.txt", clause="RULE-002")
+    late = ready_member(root, "late", "late.txt", clause="RULE-002")
+    deliver(root, open_batch(root, first))
+    delivered = git_output(root, "rev-parse", "HEAD")
+
+    with pytest.raises(AdmissionError) as refusal:
+        open_batch(root, late)
+
+    message = str(refusal.value)
+    assert "RULE-002" in message and "change late" in message and "change first" in message
+    batch = ops.workspace_destination(root, "batch/late")
+    assert git_output(batch, "rev-parse", "HEAD") == delivered
+    assert run_git(batch, "rev-parse", "--verify", "MERGE_HEAD").returncode != 0
+
+
 def test_batch_records_a_delivery_tip_a_member_already_merged(repository, monkeypatch, capsys):
     root, _ = repository
     batch_a = open_batch(root, ready_member(root, "first", "first.txt"))
