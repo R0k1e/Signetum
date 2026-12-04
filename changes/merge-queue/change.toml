@@ -1,0 +1,113 @@
+[change]
+schema_version = 2
+id = "merge-queue"
+
+[change.source]
+kind = "human_direction"
+summary = "The Skill recommends delivering what is ready round by round, as a merge queue does, but the coordinating Agent runs that loop by hand: it finds members with a passing ready, opens a batch, admits the others one by one, handles conflicts, runs final --deliver, synchronizes the remaining members and cleans up, every round. The owner asked for one operation that opens a batch with every member that passed ready and delivers it automatically, composed from the existing operations without bypassing any protocol guarantee."
+
+[change.contract]
+version = 1
+approved_base = "dbca9d61db8e42e0c5b503256c51b3f25eab3509" # pragma: allowlist secret
+
+[[change.contract.requirements]]
+id = "QUEUE-001"
+outcome = "signetum queue runs the merge-queue loop over the existing operations. Each pass discovers open member workspaces whose current tip holds passing ready evidence and that no other open batch has admitted, opens a batch through batch-open with the first of them in a deterministic order and admits each other one through batch-admit. A member whose admission conflicts or is refused is skipped and reported with its cause, and a conflicting merge is withdrawn so the batch stays clean. The pass then runs final --deliver, retrying a failed publication through batch-deliver with bounded backoff, merges a delivery that advanced the base through the batch's workspace-sync first, and after delivery synchronizes the remaining open members with workspace-sync, reporting conflicts without resolving them, and runs cleanup --all-delivered. With no ready member or while a batch operation such as final is running, the pass waits. --once stops after one pass; otherwise passes repeat every --interval seconds until the queue is stopped. Members that pass ready during a final join the next batch."
+acceptance = [
+    "An end-to-end scenario with several ready members delivers them in one batch, skips a member whose admission conflicts with the cause and a clean batch, reports a member that passed ready during final as left for the next pass, delivers that member in the next pass, synchronizes the remaining members and removes delivered workspaces.",
+    "With no ready member a pass reports that it waits and changes nothing; while another process holds a batch, the pass waits.",
+    "A failed publication after a passing final is retried through batch-deliver a bounded number of times without rerunning final.",
+]
+
+[[change.contract.requirements]]
+id = "QUEUE-002"
+outcome = "The queue acts only under the --actor and --source it is given, refusing without them before any effect, and never infers authority. One queue runs per repository under a machine-local lock; a second refuses naming the holder. Every automatic commit takes a message rendered from the caller's --message-template, refused before any effect when it names an unknown placeholder. Each pass prints one structured operation result. The queue records its batch before opening it, so a killed queue leaves no batch or a batch the existing operations recover, and a restarted queue resumes that batch. The queue does not run ready, except that --ready reruns ready in members it synchronized."
+acceptance = [
+    "queue without --actor or --source, or with an unknown template placeholder, refuses with an invalid result and opens nothing.",
+    "A second queue on the same repository refuses while the first holds the lock.",
+    "A queue interrupted after opening a batch with an open conflicting admission resumes that batch, withdraws the merge and delivers the remaining members.",
+]
+
+[[change.contract.requirements]]
+id = "WITHDRAW-003"
+outcome = "maintenance admission-withdraw --batch <batch> --tip <member-tip> withdraws a pending admission of that exact member tip that has produced no commit: it writes a retirement record of the pending operation before any Git effect, aborts the open admission merge, removes the pending record and releases the members recorded as pending after it, leaving the batch at its previous tip and clean. It refuses a different tip, a committed admission and any other open merge."
+acceptance = [
+    "After a conflicting admission, admission-withdraw leaves the batch clean at its tip before the merge, with no pending operation, and a later admission of another member succeeds.",
+    "admission-withdraw refuses a tip that is not the pending admission's source.",
+]
+
+[[change.contract.requirements]]
+id = "DOC-004"
+outcome = "SKILL.md makes queue the default way to deliver round by round, and the delivery and recovery reference, the validation and delivery architecture, the Justfile and the Unreleased changelog describe the queue, its inputs, its outputs, --ready and admission-withdraw."
+acceptance = ["Current instructions agree with the observed behavior; historical authorities remain unchanged."]
+
+[change.contract.autonomy]
+allowed = [
+    "Add a queue engine module and register it in the command registry and Justfile; extend the lifecycle, operation record and maintenance owners for admission withdrawal.",
+    "Add unit tests and real-Git end-to-end tests with throwaway repositories.",
+    "Add the queue and withdrawal decision clauses through this change's decision and reconcile the architecture, Skill, references and changelog.",
+    "Run focused tests and ready in this member, and deliver this change through batch-open and final --deliver under the owner's delivery authorization.",
+]
+requires_confirmation = [
+    "Tagging or publishing a release.",
+    "Running the queue on this repository's own open workspaces.",
+]
+
+[[change.contract.decisions]]
+id = "merge-queue/queue-composes-operations"
+change_id = "merge-queue"
+authority = "changes/merge-queue/change.toml#decisions/merge-queue/queue-composes-operations"
+reason = "Delivering round by round is the recommended cadence, but each round repeats the same sequence of operations by hand, and a single conflicting member stopped the round because the only way to drop its open admission was to abandon the whole batch with the owner's confirmation. A queue that calls the existing operations keeps every receipt, operation record, binding and authorization check where it is; it is a composition, not a lifecycle operation, so the lifecycle stays at seven operations. Withdrawing a pending admission is narrower than abandonment: it discards only a merge that produced no commit, which loses no admitted work and needs no confirmation beyond naming the exact tip. Ready stays the members' loop and is run by the queue only on request, because rerunning checks on members still being developed would spend validation without a result anyone asked for; ready members that are not admitted are left on their tip rather than synchronized, since synchronization would void their evidence. Reopen if the queue needs to schedule ready or resolve conflicts itself."
+
+[[change.contract.decisions.clauses]]
+id = "merge-queue/add-queue"
+change_id = "merge-queue"
+action = "add"
+expected = [{ id = "MERGE-QUEUE-001", version = 0 }]
+authority = "changes/merge-queue/change.toml#decisions/merge-queue/queue-composes-operations"
+reason = "Deliver what is ready without running every round by hand."
+
+[[change.contract.decisions.clauses.updates]]
+id = "MERGE-QUEUE-001"
+version = 1
+topic = "skill-first-development"
+scope = ["Batch lifecycle", "Skill and CLI guidance"]
+statement = "signetum queue repeats one pass, or one with --once: it discovers open member workspaces whose current tip holds passing ready evidence and that no other open batch admitted, opens a batch through batch-open with the first in branch order with parents first, admits each other one through batch-admit, skips and reports a member whose admission conflicts or is refused, withdrawing a conflicting merge, runs final --deliver, retries a failed publication through batch-deliver with bounded backoff, merges an advanced delivery into the batch through workspace-sync first, and after delivery synchronizes the remaining open members that do not hold passing ready evidence, or that it skipped, through workspace-sync, reporting conflicts unresolved, and runs cleanup --all-delivered. It waits while no member is ready or a batch operation holds a batch lock, and does not rerun final on a tip whose final failed. It acts only under the explicit --actor and --source it is given, renders every automatic commit message from the caller's --message-template, holds one machine-local lock per repository, records its batch before opening it and resumes that batch after an interruption. It runs ready only for members it synchronized and only with --ready. It is not a lifecycle operation."
+rationale = "A composition of the existing operations keeps their guarantees and adds only scheduling."
+
+[[change.contract.decisions.clauses]]
+id = "merge-queue/add-withdraw"
+change_id = "merge-queue"
+action = "add"
+expected = [{ id = "ADMISSION-WITHDRAW-001", version = 0 }]
+authority = "changes/merge-queue/change.toml#decisions/merge-queue/queue-composes-operations"
+reason = "A conflicting member must not stop the batch."
+
+[[change.contract.decisions.clauses.updates]]
+id = "ADMISSION-WITHDRAW-001"
+version = 1
+topic = "skill-first-development"
+scope = ["Batch admission and continuation"]
+statement = "maintenance admission-withdraw --batch <batch> --tip <member-tip> withdraws the pending admission of that exact tip when it produced no commit: it keeps a retirement record of the pending operation before any Git effect, aborts its open merge, removes the pending record and releases the members recorded as pending after it, leaving the batch clean at the tip before the admission. It refuses another tip, a committed admission and any open merge that is not that admission."
+rationale = "Only a merge without a commit is discarded, so no admitted work is lost and the exact tip is the confirmation."
+
+[[change.execution.steps]]
+id = "STEP-001"
+requirements = ["WITHDRAW-003"]
+action = "Add the withdrawal to the lifecycle and operation record owners and the maintenance CLI, with real-Git tests."
+
+[[change.execution.steps]]
+id = "STEP-002"
+requirements = ["QUEUE-001", "QUEUE-002"]
+action = "Add the queue module composing the existing operations through a step runner, register it in the command registry and Justfile, and cover it with unit and end-to-end tests."
+
+[[change.execution.steps]]
+id = "STEP-003"
+requirements = ["DOC-004"]
+action = "Reconcile SKILL.md, the delivery and recovery reference, the architecture and the changelog, then run ready."
+
+[change.approval]
+actor = "R0k1e"
+recorded_at = 2026-12-04
+statement = "The owner approved adding a queue operation that runs the merge-queue loop over the existing operations."
+source = "coordinating session 2026-12-04: owner approved adding a queue operation that runs the merge-queue loop"
