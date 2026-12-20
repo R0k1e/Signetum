@@ -354,7 +354,8 @@ def commit_check_status(worktree: Path, *, refresh: bool = False) -> dict[str, o
         result = {
             **result,
             "status": "inactive",
-            "cause": f"the commit check shim is {shim['status']}; run maintenance worktree-prepare",
+            "cause": f"the commit check shim is {shim['status']}; "
+            f"run maintenance worktree-prepare {worktree}",
         }
     return {**result, "shim": shim}
 
