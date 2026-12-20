@@ -130,6 +130,29 @@ scope = ["Workspace preparation", "Commit checking", "Status", "Member readiness
 statement = "A stable machine-local commit-check shim uses the installed launcher for Skill engines. It carries the version that wrote it and a digest of its content; an engine older than that version leaves it unchanged and says so, and any other engine refreshes it. A shim without a version counts as older. Install-or-verify runs after preparation and functionally probes the effective reference-transaction hook. Foreign hooks are preserved and can chain the shim; status verifies that the shim exists and is intact, states its version, and warns with the cause and the chaining contract when the check is inactive. Ready and final retain immutable attribution and judge every single-parent commit after the registered base with the hook's own check, from the commit and the registration of the workspace that made it. A recorded verdict is never proof; a commit without one that passes is recorded and listed, and a commit that violates a rule is refused. A commit whose workspace registration is missing is judged by its content: the same rules, except the binding of its approval to a registered base, and it is listed; a commit that carries no package itself must follow the approved packages its history brought in after the base. A missing registration is no violation. Commits predating registration, history registered before verdict tracking first activated and merges recorded by Signetum operations are exempt."
 rationale = "A hook can be skipped, an older installed copy can replace it and a registration can be lost, without anything being wrong with the commits."
 
+[[change.contract.decisions]]
+id = "on-the-spot-verdicts-and-shared-copies/single-approval-rule"
+change_id = "on-the-spot-verdicts-and-shared-copies"
+authority = "changes/on-the-spot-verdicts-and-shared-copies/change.toml#decisions/on-the-spot-verdicts-and-shared-copies/single-approval-rule"
+parents = ["on-the-spot-verdicts-and-shared-copies/unregistered-batch-repair"]
+reason = "The premise of the separate repair rule was wrong. Packages that admission merges bring in already belong to the history a repair carries, so the rule for a missing registration judges it. A separate rule would also let a commit without approval pass on a package that only a synchronization brought in."
+
+[[change.contract.decisions.clauses]]
+id = "on-the-spot-verdicts-and-shared-copies/keep-one-approval-rule"
+change_id = "on-the-spot-verdicts-and-shared-copies"
+action = "amend"
+expected = [{ id = "HOOK-CHAIN-001", version = 5 }]
+authority = "changes/on-the-spot-verdicts-and-shared-copies/change.toml#decisions/on-the-spot-verdicts-and-shared-copies/single-approval-rule"
+reason = "One approval rule covers member commits and batch repairs without a registration."
+
+[[change.contract.decisions.clauses.updates]]
+id = "HOOK-CHAIN-001"
+version = 6
+topic = "skill-first-development"
+scope = ["Workspace preparation", "Commit checking", "Status", "Member readiness", "Final validation"]
+statement = "A stable machine-local commit-check shim uses the installed launcher for Skill engines. It carries the version that wrote it and a digest of its content; an engine older than that version leaves it unchanged and says so, and any other engine refreshes it. A shim without a version counts as older. Install-or-verify runs after preparation and functionally probes the effective reference-transaction hook. Foreign hooks are preserved and can chain the shim; status verifies that the shim exists and is intact, states its version, and warns with the cause and the chaining contract when the check is inactive. Ready and final retain immutable attribution and judge every single-parent commit after the registered base with the hook's own check, from the commit and the registration of the workspace that made it. A recorded verdict is never proof; a commit without one that passes is recorded and listed, and a commit that violates a rule is refused. A commit whose workspace registration is missing is judged by its content: the same rules, except the binding of its approval to a registered base, and it is listed; a missing registration is no violation. Commits predating registration, history registered before verdict tracking first activated and merges recorded by Signetum operations are exempt."
+rationale = "A hook can be skipped, an older installed copy can replace it and a registration can be lost, without anything being wrong with the commits."
+
 [[change.execution.steps]]
 id = "STEP-001"
 requirements = ["VERDICT-001"]
