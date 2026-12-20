@@ -24,8 +24,8 @@ call the stable launcher rather than an interpreter in a replaceable cache.
 The check judges each new implementation commit against its parent approval.
 A recorded synchronization,
 admission or publication commit must keep the exact message frozen for that
-operation. Ready and final provide the same attribution backstop when a hook
-cannot run. Where the project declares no commit convention, use a lightweight
+operation. Ready and final judge every own commit with the same check, so a commit
+made where the hook did not run passes or is refused on its own content. Where the project declares no commit convention, use a lightweight
 Conventional Commit subject without assigning a type from the lifecycle stage.
 It also refuses added or modified Proposed decisions and rewritten delivered
 commitments through the predicates final uses. These checks read committed

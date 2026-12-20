@@ -7,7 +7,7 @@ folder into any agent tool's skills directory is a complete install. It carries 
 optional command guard that an explicit `install` command registers as a
 PreToolUse hook in Claude Code or Codex configuration. `main` owns the product
 source, runtime/setup package, schemas, tests and documentation. Existing
-consumers update explicitly: `update` replaces the Skill folder in place from the
+consumers update explicitly: `update` replaces the installed copies in place from the
 newest published release.
 
 The installed Skill owns one execution engine and a separately locked local

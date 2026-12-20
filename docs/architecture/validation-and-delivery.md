@@ -358,12 +358,23 @@ if [ -x "$shim" ]; then printf '%s\n' "$input" | "$shim" "$@" || exit $?; fi
 Installation probes a temporary `refs/signetum/probe/` ref through Git; the shim
 touches the probe before filtering branch refs, and the ref is deleted.
 Status reports `active` or `inactive`, its cause and the chaining snippet;
-it re-probes when the effective hook path or hook file changes. An inactive
+it re-probes when the effective hook path, hook file or shim changes. The shim
+carries the version that wrote it and a digest of its content. Installation holds
+a lock and replaces the shim unless a newer version wrote it; an older engine
+leaves that one unchanged and says so on stderr and in status. Status reads the
+shim itself on every call: a missing or damaged one makes the check inactive, and
+one without a version, written by a release up to 0.12.1, counts as older.
+Those releases still replace any shim; the gates below do not depend on it. An inactive
 check warns and does not refuse workspace opening. Git older than 2.28 cannot
 run this hook. The check records passing single-parent commits locally by object
-ID, including amendments. Ready and final require that proof alongside immutable
-attribution. They exempt history at the registered base and registered tips
-captured when tracking first activates. Merge provenance remains separately
+ID, including amendments. Ready and final run the same check on every
+single-parent commit beyond the registered base, from committed objects and the
+registration of the workspace that made the commit: the current one, or a
+registered, admitted or retired one it integrated. A record is never proof; it
+only separates commits the hook judged from those listed as `judged_commits`,
+which are recorded when they pass. Git replace references are ignored. A
+violation, or a commit no known workspace made, refuses. They exempt history at
+the registered base and registered tips captured when tracking first activates. Merge provenance remains separately
 checked. Before member sync,
 batch sync, admission or publication changes Git, Signetum stores one pending
 operation: frozen message, parents and, when already known, the tree. One branch

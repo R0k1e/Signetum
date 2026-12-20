@@ -24,7 +24,7 @@ Updates are explicit; no second Skill copy exists in the repository.
 | `adoption`, `runtime_identity`, `engine_pin`, Skill `scripts/launch.py` | Exact reviewed bindings, code identity, batch engine pins and isolated locked execution. |
 | Skill `scripts/command_guard.py`, `scripts/command-guard` | The stdlib-only PreToolUse guard. |
 | Skill `scripts/distribution.py`, `hosts` | Install and update: release verification, staged folder replacement, host hook entries and status guidance. |
-| `commit_check` | Stable commit-check shim, effective hook-chain probing and the immutable verdict entry. |
+| `commit_check` | Versioned commit-check shim, effective hook-chain probing and the one verdict the hook and the gates derive. |
 | `resources/schemas`, `skill_identity`, `runtime_identity` | Installed schemas, complete Skill identity and runtime identity. |
 | Root `tools/release`, `tools/site`, `tools/product_surface`, `tools/cli` | Repository-only packaging, Pages and public asset checks; excluded from the Skill. |
 
@@ -72,7 +72,8 @@ setup, identity and explicit updates are declared alongside the command table.
 releases only: the newest through the releases API or an exact tag, verified
 against `SHA256SUMS` and `release-source.json` before the extracted Skill's version
 and content digest are accepted. `update` prepares the candidate, checks the
-project manifest and swaps the Skill folder in place from a staged sibling copy;
+project manifest and swaps the running copy and each host's user copy in place,
+each from a staged sibling copy with its own rollback and result;
 `install` places a Skill for `--host claude|codex` or `--skills-dir` and writes one
 PreToolUse guard entry and one SessionStart entry into the host's user hook
 configuration (`settings.json` or `hooks.json`) through the engine's stdlib `hosts` module, replacing only Signetum

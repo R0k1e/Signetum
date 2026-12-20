@@ -899,6 +899,76 @@ def test_update_replaces_the_skill_in_place_from_the_newest_release(
     assert content_digest(tracked) == before
 
 
+def test_update_covers_every_identified_copy_and_isolates_a_failure(
+    installed_skill, tmp_path, monkeypatch, capsys
+):
+    skill, environment, _prepared = installed_skill
+    hosts = _Hosts(skill, tmp_path, monkeypatch, capsys, environment)
+    claude = _copy_plain(skill, hosts.claude / "skills/signetum").resolve()
+    codex = _copy_plain(skill, hosts.codex / "skills/signetum").resolve()
+    original, target = content_digest(skill), content_digest(hosts.candidate)
+    updater = hosts.module(claude)
+
+    def statuses(result):
+        return [(copy["skill"], copy["status"]) for copy in result["copies"]]
+
+    hosts.serve(updater, target)
+    code, result, _ = hosts.run(updater, "update", "--check")
+    assert (code, result["status"]) == (0, "available")
+    assert statuses(result) == [(str(claude), "available"), (str(codex), "available")]
+    assert {copy["version"] for copy in result["copies"]} == {hosts.version}
+    assert content_digest(claude) == content_digest(codex) == original
+
+    def offline(url):
+        raise OSError("offline")
+
+    with monkeypatch.context() as disconnected:
+        disconnected.setattr(updater, "_read", offline)
+        code, result, _ = hosts.run(updater, "update", "--check")
+        assert (code, result["status"], result["cause"]) == (2, "unavailable", "offline")
+        assert [copy["version"] for copy in result["copies"]] == [hosts.version] * 2
+
+    # The first copy fails its verification after the swap; the second still updates.
+    invoke = updater._invoke
+
+    def unverifiable(root, *arguments, cwd):
+        if root == claude:
+            raise ValueError("identity is unavailable")
+        return invoke(root, *arguments, cwd=cwd)
+
+    with monkeypatch.context() as broken:
+        broken.setattr(updater, "_invoke", unverifiable)
+        code, result, _ = hosts.run(updater, "update")
+    assert (code, result["status"]) == (2, "failed")
+    assert statuses(result) == [(str(claude), "failed"), (str(codex), "updated")]
+    assert str(claude) in result["cause"] and "identity is unavailable" in result["cause"]
+    assert content_digest(claude) == original and content_digest(codex) == target
+    assert [path.name for path in claude.parent.iterdir()] == ["signetum"]
+
+    # An already current copy updates the other one.
+    newer = hosts.module(codex)
+    hosts.serve(newer, target)
+    code, result, _ = hosts.run(newer, "update")
+    assert (code, result["status"]) == (0, "updated"), result
+    assert statuses(result) == [(str(codex), "current"), (str(claude), "updated")]
+    assert content_digest(claude) == target
+
+    # A folder that is not a complete Signetum Skill is reported and never replaced.
+    shutil.rmtree(claude)
+    claude.mkdir()
+    (claude / "SKILL.md").write_text("another tool")
+    code, result, _ = hosts.run(newer, "update")
+    assert (code, result["status"]) == (0, "current")
+    assert statuses(result) == [(str(codex), "current"), (str(claude), "unrecognized")]
+    assert [path.name for path in claude.iterdir()] == ["SKILL.md"]
+
+    # One folder reached through two hosts is one copy.
+    shutil.rmtree(claude)
+    claude.symlink_to(codex)
+    code, result, _ = hosts.run(newer, "update", "--check")
+    assert (code, statuses(result)) == (0, [(str(codex), "current")])
+
+
 def test_installed_hook_survives_replacement_of_its_original_runtime(
     installed_skill, tmp_path, monkeypatch
 ):
