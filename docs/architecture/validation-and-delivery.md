@@ -373,7 +373,10 @@ registration of the workspace that made the commit: the current one, or a
 registered, admitted or retired one it integrated. A record is never proof; it
 only separates commits the hook judged from those listed as `judged_commits`,
 which are recorded when they pass. Git replace references are ignored. A
-violation, or a commit no known workspace made, refuses. They exempt history at
+violation refuses. A registration is local and can be pruned or absent in another
+clone, so a commit of no known workspace is judged by its content: the same rules
+from the gate's base, without comparing its approval with a registered base. It is
+listed as `commits_without_workspace`. The gates exempt history at
 the registered base and registered tips captured when tracking first activates. Merge provenance remains separately
 checked. Before member sync,
 batch sync, admission or publication changes Git, Signetum stores one pending

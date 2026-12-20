@@ -10,6 +10,8 @@ import re
 import shlex
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
+from contextvars import Context, copy_context
 from dataclasses import replace
 from pathlib import Path
 from uuid import uuid4
@@ -53,6 +55,9 @@ HOOK_NAME = "reference-transaction"
 MARK = "# signetum-commit-check"
 # The first line of a shim after its mark: the writing version and the digest of the rest.
 _STAMP = re.compile(r"^# signetum-shim ([0-9]+\.[0-9]+\.[0-9]+) ([0-9a-f]{64})\n", re.MULTILINE)
+_JUDGES = 8
+# Output fields: commits the hook had not judged, and those of no registered workspace.
+LISTED_COMMITS = ("judged_commits", "commits_without_workspace")
 _ZERO = re.compile(r"0+")
 CHAIN = """input=$(cat)
 shim="$(git rev-parse --git-common-dir)/signetum/hooks/reference-transaction"
@@ -118,15 +123,16 @@ def require_checked_commits(
     tip: str,
     *,
     delivery_sources: tuple[str, ...] = (),
-) -> list[str]:
-    """Judge every own commit now and return those that had no recorded verdict.
+) -> dict[str, list[str]]:
+    """Judge every own commit now and list those the output must name.
 
     A recorded verdict is a local file anyone can write, so it is never proof: it
     only tells which commits the hook already judged.
     """
-    commits = git_output(
+    history = git_output(
         repository,
         "rev-list",
+        "--parents",
         "--reverse",
         "--ignore-missing",
         "--min-parents=1",
@@ -137,39 +143,57 @@ def require_checked_commits(
         *delivery_sources,
         *activate_commit_check(repository),
     ).splitlines()
+    parents = dict(entry.split() for entry in history)
+    commits = list(parents)
     makers = _makers(repository, frozenset(commits), tip)
-    judged = []
-    for commit in commits:
-        if commit not in makers:
-            raise AdmissionError(
-                f"commit {commit} was made by no known workspace, so the commit check "
-                "cannot judge it",
-                expected="make the commit in a registered workspace and integrate it from there",
-            )
-        parent = git_output(repository, "rev-parse", f"{commit}^")
+
+    def judged(commit: str) -> ChangeError | None:
         try:
-            refusal = _violation(
+            return _violation(
                 repository,
                 commit_manifest(repository, manifest, commit),
-                makers[commit],
-                parent,
+                makers.get(commit),
+                base,
+                parents[commit],
                 commit,
             )
         except OperationError:
             raise
         except ValueError as error:
             raise AdmissionError(f"commit {commit} cannot be judged: {error}") from error
-        if refusal is not None:
-            raise AdmissionError(
-                f"commit {commit} violates the commit check: {refusal}", expected=refusal.expected
-            )
-        if not (_check_directory(repository) / commit).is_file():
-            _record_verdict(repository, commit)
-            judged.append(commit)
-    if judged:
+
+    def in_context(context: Context, commit: str) -> ChangeError | None:
+        return context.run(judged, commit)
+
+    # Almost all the time is spent waiting for Git; each judge shares the read cache.
+    with ThreadPoolExecutor(_JUDGES) as pool:
+        running = [pool.submit(in_context, copy_context(), commit) for commit in commits]
+        try:
+            for commit, verdict in zip(commits, running, strict=True):
+                if (refusal := verdict.result()) is not None:
+                    raise AdmissionError(
+                        f"commit {commit} violates the commit check: {refusal}",
+                        expected=refusal.expected,
+                    )
+        finally:
+            pool.shutdown(wait=False, cancel_futures=True)
+    directory = _check_directory(repository)
+    recorded = [commit for commit in commits if not (directory / commit).is_file()]
+    for commit in recorded:
+        _record_verdict(repository, commit)
+    listed = {
+        name: names
+        for name, names in zip(
+            LISTED_COMMITS,
+            (recorded, [commit for commit in commits if commit not in makers]),
+            strict=True,
+        )
+        if names
+    }
+    if listed:
         # Also visible when a later check fails and the operation returns no result.
-        print(json.dumps({"event": "commit_check.judged", "commits": judged}), file=sys.stderr)
-    return judged
+        print(json.dumps({"event": "commit_check.judged", **listed}), file=sys.stderr)
+    return listed
 
 
 def _record_verdict(repository: Path, commit: str) -> None:
@@ -430,26 +454,41 @@ def judge(repository: Path, branch: str, old: str, new: str) -> ChangeError | No
     ):
         return None
     manifest = parse_manifest(git_output(repository, "show", f"{new}:signetum.toml"))
-    refusal = _violation(repository, manifest, record, parent, new)
+    refusal = _violation(repository, manifest, record, record.base, parent, new)
     if refusal is None:
         _record_verdict(repository, new)
     return refusal
 
 
 def _violation(
-    repository: Path, manifest: RepositoryManifest, record: WorkspaceRecord, parent: str, new: str
+    repository: Path,
+    manifest: RepositoryManifest,
+    record: WorkspaceRecord | None,
+    base: str,
+    parent: str,
+    new: str,
 ) -> ChangeError | None:
-    """The one commit check, for the hook and the gates, from committed objects only."""
+    """The one commit check, for the hook and the gates, from committed objects only.
+
+    ``record`` is None when the workspace that made the commit is not registered here;
+    the commit is then judged by its content from the base of the gate that holds it.
+    """
     # A batch base advances with synchronization; a commit is judged from the one it held.
-    record = replace(record, base=git_output(repository, "merge-base", record.base, new))
+    base = git_output(repository, "merge-base", record.base if record else base, new)
     try:
-        proposals = proposal_paths(repository, manifest, parent, new)
-        if proposals:
+        changes = git_output(
+            repository, "diff", "--name-only", "-z", "--no-renames", parent, new, strip=False
+        )
+        paths = tuple(filter(None, changes.split("\0")))
+        decisions = manifest.repository.decisions.rstrip("/") + "/"
+        if any(path.startswith(decisions) for path in paths) and (
+            proposals := proposal_paths(repository, manifest, parent, new)
+        ):
             raise ChangeError("commit adds or modifies proposal decisions: " + ", ".join(proposals))
         # The parent contains this workspace's newly approved packages too. Only
         # packages already held at the registered base are delivered authority.
-        delivered = delivery_scope(repository, manifest, record.base, new)
-        changed = delivery_scope(repository, manifest, parent, new)
+        delivered = delivery_scope(repository, manifest, base, new)
+        changed = delivery_scope(repository, manifest, parent, new, paths=paths)
         delivered_ids = {item.change_id for item in delivered.previously_delivered}
         scope = DeliveryScope(
             (),
@@ -469,10 +508,10 @@ def _violation(
             except ValueError as error:
                 if has_approved_revision(repository, path, parent):
                     raise ChangeError(f"invalid change record {path}: {error}") from error
-        if record.kind == "batch":
-            commit_attribution(repository, manifest, record, new)
+        if record is not None and record.kind == "batch":
+            commit_attribution(repository, manifest, replace(record, base=base), new)
         else:
-            require_member_commit(repository, manifest, record.base, new)
+            require_member_commit(repository, manifest, base, new, registered=record is not None)
     except ChangeError as error:
         return error
     return None

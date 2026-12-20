@@ -8,7 +8,9 @@ their original release history. Git and accepted change records retain reasoning
 - `ready` and `final` judge a commit that has no recorded hook verdict on the
   spot instead of refusing it. They run the commit check on every own commit,
   from the commit itself; one that passes without a verdict gets it recorded and
-  is listed as `judged_commits`, and a violation is refused by name. A verdict
+  is listed as `judged_commits`, and a violation is refused by name. A commit
+  whose workspace registration is gone, for example pruned or made in another
+  clone, is judged by its content and listed as `commits_without_workspace`. A verdict
   file or a `git replace` entry is no proof. History registered before verdict
   tracking first activated stays exempt.
 - `update` updates every installed copy it can identify: the running one and

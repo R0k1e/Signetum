@@ -25,6 +25,7 @@ from operation_messages import operation_message, operation_messages
 from pydantic import JsonValue
 from signetum.commit_check import install_commit_check, require_checked_commits
 from signetum.development_store import snapshot as development_snapshot
+from signetum.git import immutable_git_reads
 from signetum.operations import OperationError
 from signetum.validation import command_digest
 from signetum.validation.execution import ShardExecution, build_evidence_identity
@@ -33,6 +34,7 @@ from signetum.workflow_status import workflow_status
 from signetum.workspaces import (
     WorkspaceRecord,
     read_record,
+    record_path,
     retire_record,
     state_root,
     write_record,
@@ -1241,7 +1243,9 @@ def test_the_judgement_reads_the_commit_and_not_the_working_tree(tmp_path):
     proposal = member / "docs/decisions/ADP-draft.md"
     proposal.parent.mkdir(parents=True)
     proposal.write_text("Status: Proposed\n")
-    assert require_checked_commits(member, manifest, base, unhooked) == [unhooked]
+    assert require_checked_commits(member, manifest, base, unhooked) == {
+        "judged_commits": [unhooked]
+    }
 
 
 def test_ready_judges_the_approval_that_precedes_a_manifest_migration(tmp_path):
@@ -1280,6 +1284,87 @@ def test_final_judges_unhooked_commits_of_the_batch_and_of_retired_members(tmp_p
 
     assert final["judged_commits"] == [tip, unhooked]
     assert len(final["delivery_review"]["inputs"]["member_chain"]) == 2
+
+
+def test_commits_without_a_registration_are_judged_by_their_content(tmp_path):
+    batch = _combined_batch(tmp_path, commit_check=True)
+    base = read_record(state_root(batch), "batch/test").base
+    commit_approval(batch, "reconcile")
+    (batch / "reconciled.txt").write_text("approved combination repair\n")
+    _unhooked(batch, "reconcile both members")
+    for name in ("left", "right"):
+        record_path(state_root(batch), f"impl/{name}").unlink()
+    every = _git(batch, "rev-list", "--reverse", "--no-merges", "HEAD", "--not", base).splitlines()
+    own = _git(batch, "rev-list", "--first-parent", "--no-merges", f"{base}..HEAD").splitlines()
+
+    for _ in range(2):  # A recorded verdict does not hide the missing registration.
+        final: Any = lifecycle.validate(batch, "final")
+        assert final["commits_without_workspace"] == [c for c in every if c not in own]
+
+
+def test_a_repair_of_an_unregistered_batch_follows_the_approvals_it_combines(tmp_path):
+    batch = _combined_batch(tmp_path, commit_check=True)
+    base = read_record(state_root(batch), "batch/test").base
+    (batch / "reconciled.txt").write_text("repair under the lost batch authorization\n")
+    repair = _unhooked(batch, "reconcile both members")
+    for name in ("impl/left", "impl/right", "batch/test"):
+        record_path(state_root(batch), name).unlink()
+    _git(batch, "checkout", "-q", "-b", "batch/next", base)
+    _record(batch, "batch/next", base, "batch")
+    _git(batch, "merge", "--no-ff", "-m", "merge the earlier batch", "batch/test")
+
+    manifest = lifecycle.load_manifest(batch / "signetum.toml")
+    listed = require_checked_commits(batch, manifest, base, _git(batch, "rev-parse", "HEAD"))
+    assert repair in listed["commits_without_workspace"]
+
+
+@pytest.mark.parametrize("violation", [None, "approval", "proposal"])
+def test_a_commit_merged_from_an_unregistered_branch_keeps_the_commit_rules(tmp_path, violation):
+    member = _hooked_member(tmp_path)
+    base = read_record(state_root(member), "impl/member").base
+    start = base if violation == "approval" else "HEAD"
+    _git(member, "checkout", "-q", "-b", "side", start)
+    (member / "side.txt").write_text("side work\n")
+    if violation == "proposal":
+        decision = member / "docs/decisions/ADP-new.md"
+        decision.parent.mkdir(parents=True)
+        decision.write_text("# New\n\nStatus: Proposed\n")
+    side = _unhooked(member, "implement on the side")
+    _git(member, "checkout", "-q", "impl/member")
+    _git(member, "merge", "--no-ff", "-m", "merge the side work", "side")
+    tip = _git(member, "rev-parse", "HEAD")
+    manifest = lifecycle.load_manifest(member / "signetum.toml")
+
+    if violation is None:
+        listed = require_checked_commits(member, manifest, base, tip)
+        assert listed["commits_without_workspace"] == [side]
+        return
+    with pytest.raises(OperationError, match=side) as refused:
+        require_checked_commits(member, manifest, base, tip)
+    cause = "approved change package" if violation == "approval" else "proposal decisions"
+    assert cause in str(refused.value)
+
+
+def test_judging_a_longer_history_reads_no_commit_twice(tmp_path, monkeypatch):
+    member = _hooked_member(tmp_path)
+    for index in range(8):
+        (member / "implementation.txt").write_text(f"step {index}\n")
+        tip = _unhooked(member, f"implement step {index}")
+    manifest = lifecycle.load_manifest(member / "signetum.toml")
+    base = read_record(state_root(member), "impl/member").base
+    reads = []
+    run = subprocess.run
+
+    def counted(arguments, **options):
+        reads.append(tuple(arguments[3:]))
+        return run(arguments, **options)
+
+    monkeypatch.setattr("signetum.commit_check._JUDGES", 1)
+    monkeypatch.setattr(subprocess, "run", counted)
+    with immutable_git_reads():
+        require_checked_commits(member, manifest, base, tip)
+    trees = [read for read in reads if read[0] in {"diff-tree", "ls-tree", "show"}]
+    assert trees and len(trees) == len(set(trees))
 
 
 def test_final_refuses_a_violating_batch_commit_with_its_violation(tmp_path):

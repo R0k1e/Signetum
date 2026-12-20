@@ -70,7 +70,8 @@ decisions and rewritten delivered commitments, including in records-only commits
 through the predicates final uses. For a package introduced in the workspace,
 new single-parent commits must leave a valid record once an approved version exists
 in history. Ready and final run the same check on every own commit, list those the
-hook had not judged as `judged_commits` and refuse a violation. Never hand back a member or call it done without a passing
+hook had not judged as `judged_commits`, list those whose workspace registration is
+missing as `commits_without_workspace` and refuse a violation. Never hand back a member or call it done without a passing
 `ready` on its current tip. `ready --explain` shows its selection without checks.
 Follow [work and validation](references/worktree-validation.md) during development
 and parallel coordination; use [delivery and recovery](references/delivery-recovery.md)
