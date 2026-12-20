@@ -229,7 +229,10 @@ def _ready_member(repository: Path) -> dict[str, object]:
         for synced, kind in incorporated_syncs(repository, base, source)
         if kind == "delivery"
     )
-    require_checked_commits(repository, base, source, delivery_sources=delivery_sources)
+    judged = require_checked_commits(
+        repository, manifest, base, source, delivery_sources=delivery_sources
+    )
+    listed: dict[str, object] = {"judged_commits": judged} if judged else {}
     if records_only_ancestors(repository, changes_root(manifest), base, source):
         try:
             receipt = _admission_evidence(repository, source, manifest)
@@ -248,6 +251,7 @@ def _ready_member(repository: Path) -> dict[str, object]:
                 "checks_started": False,
                 "changes": list(approvals),
                 "receipt": str(_receipt_root(repository) / receipt),
+                **listed,
             }
     parent = Path(tempfile.mkdtemp(prefix="signetum-ready-"))
     execution = parent / "tree"
@@ -272,7 +276,7 @@ def _ready_member(repository: Path) -> dict[str, object]:
         raise InfrastructureError(
             f"qualification worktree could not be removed: {parent}"
         ) from removal_error
-    return result
+    return {**result, **listed}
 
 
 @immutable_git_reads()
@@ -1587,12 +1591,15 @@ def _dispatch(repository: Path, supplied: list[str]) -> dict[str, object]:
                 delivery_authorization={"actor": parsed.actor, "source": parsed.source},
             )
             base, tip = result["base"], result["source"]
+            judged = result.get("judged_commits")
             if not isinstance(base, str) or not isinstance(tip, str):
                 raise AdmissionError("final did not produce exact publication identities")
             result = batch_deliver(
                 repository, parsed.target.resolve(), base, tip, message=publication_message
             )
             result["delivery_authorization"] = {"actor": parsed.actor, "source": parsed.source}
+            if judged:
+                result["judged_commits"] = judged
         else:
             result = validate(repository, "final")
     else:

@@ -13,7 +13,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from re import fullmatch
 from typing import Literal, cast
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 from signetum.git import GitError, git_output, repository_path, run_git
 from signetum.operations import AdmissionError, MergeConflict
@@ -514,6 +514,29 @@ def retire_record(root: Path, branch: str | None, tip: str, ending: dict[str, ob
         if path is not None:
             path.unlink(missing_ok=True)
     return Path(temporary)
+
+
+def known_workspaces(repository: Path) -> list[tuple[WorkspaceRecord, str]]:
+    """Each registered workspace with its branch tip, then each retired one with its last tip."""
+    root = state_root(repository)
+    known = []
+    for path in sorted((root / WORKSPACE_DIRECTORY).glob("*.json")):
+        branch = unquote(path.stem)
+        tip = run_git(repository, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}")
+        try:
+            record = read_record(root, branch)
+        except WorkspaceError:
+            continue
+        # A removed branch holds nothing beyond its base; its admissions still name it.
+        known.append((record, tip.stdout.strip() or record.base))
+    for path in sorted((root / RETIRED_DIRECTORY).glob("*/*.json")):
+        try:
+            document = json.loads(path.read_text(encoding="utf-8"))
+            known.append((parse_record(document["record"]), str(document["tip"])))
+        except (OSError, ValueError, KeyError, TypeError):
+            # A detached checkout or a withdrawn operation retires no registration.
+            continue
+    return known
 
 
 def recorded_base(repository: Path, branch: str | None = None) -> str:

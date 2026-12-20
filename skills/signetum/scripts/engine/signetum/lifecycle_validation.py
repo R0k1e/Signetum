@@ -140,6 +140,7 @@ def validate_workspace(
     if base is not None and source == git_output(repository, "rev-parse", base):
         raise AdmissionError("source has no commits beyond the approved base")
     carried: tuple[str, ...] = ()
+    judged: list[str] = []
     if base is not None:
         carried = qualify_member(repository, manifest, base, source)
     evidence_base = recorded_base(repository) if kind == "final" else None
@@ -192,7 +193,7 @@ def validate_workspace(
             )
         except (DeviationError, DevelopmentReviewError) as error:
             raise AdmissionError(f"execution reconciliation failed: {error}") from error
-        require_checked_commits(repository, evidence_base, source)
+        judged = require_checked_commits(repository, manifest, evidence_base, source)
     else:
         reconciliation = None
         try:
@@ -379,6 +380,7 @@ def validate_workspace(
         **({"preparation": preparation} if prepare is not None else {}),
         "status": "ready" if kind == "member" else "final",
         "receipt": str(lifecycle_receipt),
+        **({"judged_commits": judged} if judged else {}),
     }
 
 

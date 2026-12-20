@@ -83,6 +83,8 @@ def isolated_git_environment(source: Mapping[str, str] | None = None) -> dict[st
         if name not in repository_context
     }
     environment["GIT_TERMINAL_PROMPT"] = "0"
+    # A refs/replace entry would answer for a commit with another commit's content.
+    environment["GIT_NO_REPLACE_OBJECTS"] = "1"
     return environment
 
 

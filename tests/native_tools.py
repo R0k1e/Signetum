@@ -96,5 +96,5 @@ def patch_native_tools(root: Path, patch: Callable[..., None]) -> None:
         lambda worktree: {"status": "skipped", "cause": "fixture scenario"},
     )
     patch(workspace_operations, "activate_commit_check", lambda worktree: [])
-    patch(lifecycle, "require_checked_commits", lambda *args, **kwargs: None)
-    patch(lifecycle_validation, "require_checked_commits", lambda *args: None)
+    patch(lifecycle, "require_checked_commits", lambda *args, **kwargs: [])
+    patch(lifecycle_validation, "require_checked_commits", lambda *args: [])

@@ -23,14 +23,20 @@ from change_fixtures import (
 from change_fixtures import approve_change as _approve_change
 from operation_messages import operation_message, operation_messages
 from pydantic import JsonValue
-from signetum.commit_check import install_commit_check
+from signetum.commit_check import install_commit_check, require_checked_commits
 from signetum.development_store import snapshot as development_snapshot
 from signetum.operations import OperationError
 from signetum.validation import command_digest
 from signetum.validation.execution import ShardExecution, build_evidence_identity
 from signetum.validation.ratchet import member_values
 from signetum.workflow_status import workflow_status
-from signetum.workspaces import WorkspaceRecord, read_record, state_root, write_record
+from signetum.workspaces import (
+    WorkspaceRecord,
+    read_record,
+    retire_record,
+    state_root,
+    write_record,
+)
 
 
 def _load_module():
@@ -1159,65 +1165,137 @@ def test_final_refuses_an_unattributed_direct_batch_commit(tmp_path):
         lifecycle.validate(batch, "final")
 
 
-def test_ready_refuses_an_unchecked_commit_and_accepts_its_amendment(tmp_path, monkeypatch):
+def _unhooked(repository: Path, message: str) -> str:
+    _git(repository, "add", "-A")
+    _git(repository, "-c", "core.hooksPath=/dev/null", "commit", "-m", message)
+    return _git(repository, "rev-parse", "HEAD")
+
+
+def _hooked_member(tmp_path: Path) -> Path:
     repository = _repository(tmp_path / "repository")
     assert install_commit_check(repository)["status"] == "active"
     member = tmp_path / "member"
     _git(repository, "worktree", "add", "-b", "impl/member", str(member), "main")
     _git(member, "commit", "--allow-empty", "-m", "work before registration")
-    base = _git(member, "rev-parse", "HEAD")
-    _record(member, "impl/member", base)
+    _record(member, "impl/member", _git(member, "rev-parse", "HEAD"))
     commit_approval(member, "member")
+    return member
+
+
+def test_ready_judges_a_commit_the_hook_did_not_see(tmp_path, capsys):
+    member = _hooked_member(tmp_path)
     (member / "implementation.txt").write_text("approved implementation\n")
-    _git(member, "add", "implementation.txt")
-    hooks = tmp_path / "partial-hooks"
-    hooks.mkdir()
-    for name in ("pre-commit", "commit-msg"):
-        hook = hooks / name
-        hook.write_text("#!/bin/sh\nexit 0\n")
-        hook.chmod(0o755)
-    _git(member, "-c", f"core.hooksPath={hooks}", "commit", "-m", "implement")
-    unchecked = _git(member, "rev-parse", "HEAD")
+    unhooked = _unhooked(member, "implement")
 
-    with pytest.raises(OperationError, match=unchecked) as refused:
-        lifecycle.validate(member, "member")
-    assert "git commit --amend --no-edit" in refused.value.expected
-
-    monkeypatch.setenv("GIT_COMMITTER_DATE", "2002-01-01T00:00:00Z")
-    _git(member, "commit", "--amend", "--no-edit")
     ready = lifecycle.validate(member, "member")
-    assert ready["source"] != unchecked
-    assert ready["base"] == base
+    assert ready["judged_commits"] == [unhooked]
+    assert unhooked in capsys.readouterr().err
+    assert (state_root(member) / "commit-check" / unhooked).is_file()
+    assert "judged_commits" not in lifecycle.validate(member, "member")
 
     record = member / "changes/member/change.toml"
     record.write_text(record.read_text() + "\n# Record clarification.\n")
-    _git(member, "-c", f"core.hooksPath={hooks}", "commit", "-am", "clarify the record")
-    unchecked_record = _git(member, "rev-parse", "HEAD")
-    with pytest.raises(OperationError, match=unchecked_record):
-        lifecycle.validate(member, "member")
-
-    monkeypatch.setenv("GIT_COMMITTER_DATE", "2002-01-01T00:00:01Z")
-    _git(member, "commit", "--amend", "--no-edit")
-    assert lifecycle.validate(member, "member")["checks_started"] is False
+    clarified = _unhooked(member, "clarify the record")
+    again = lifecycle.validate(member, "member")
+    assert again["checks_started"] is False
+    assert again["judged_commits"] == [clarified]
 
 
-def test_final_refuses_an_unchecked_batch_commit_and_accepts_its_amendment(tmp_path, monkeypatch):
+def test_a_forged_verdict_or_replaced_commit_does_not_pass_ready(tmp_path):
+    member = _hooked_member(tmp_path)
+    (member / "implementation.txt").write_text("approved implementation\n")
+    _git(member, "add", "-A")
+    _git(member, "commit", "-m", "implement")
+    assert lifecycle.validate(member, "member")["status"] == "ready"
+    passed = _git(member, "rev-parse", "HEAD")
+    verdicts = state_root(member) / "commit-check"
+
+    # The range ends without a Proposed decision, so only the check of this commit sees it.
+    decision = member / "docs/decisions/ADP-new.md"
+    decision.parent.mkdir(parents=True)
+    decision.write_text("# New\n\nStatus: Proposed\n")
+    violation = _unhooked(member, "propose a decision")
+    decision.write_text("# New\n\nStatus: Accepted\n")
+    _unhooked(member, "accept the decision")
+
+    for forge in (
+        lambda: None,
+        lambda: (verdicts / violation).write_bytes((verdicts / passed).read_bytes()),
+        lambda: _git(member, "replace", violation, passed),
+    ):
+        forge()
+        with pytest.raises(OperationError, match=violation) as refused:
+            lifecycle.validate(member, "member")
+        assert "adds or modifies proposal decisions" in str(refused.value)
+
+
+def test_the_judgement_reads_the_commit_and_not_the_working_tree(tmp_path):
+    member = _hooked_member(tmp_path)
+    (member / "implementation.txt").write_text("approved implementation\n")
+    unhooked = _unhooked(member, "implement")
+    manifest = lifecycle.load_manifest(member / "signetum.toml")
+    base = read_record(state_root(member), "impl/member").base
+
+    (member / "signetum.toml").write_text("not a manifest")
+    (member / "changes/member/change.toml").unlink()
+    proposal = member / "docs/decisions/ADP-draft.md"
+    proposal.parent.mkdir(parents=True)
+    proposal.write_text("Status: Proposed\n")
+    assert require_checked_commits(member, manifest, base, unhooked) == [unhooked]
+
+
+def test_ready_judges_the_approval_that_precedes_a_manifest_migration(tmp_path):
+    repository = _repository(tmp_path / "repository")
+    manifest = repository / "signetum.toml"
+    manifest.write_text(MANIFEST.replace("[validation]\n", "[validation]\nretired = true\n"))
+    _git(repository, "commit", "-am", "carry a setting this engine rejects")
+    member = tmp_path / "member"
+    _git(repository, "worktree", "add", "-b", "impl/member", str(member), "main")
+    base = _git(member, "rev-parse", "HEAD")
+    _record(member, "impl/member", base)
+    assert install_commit_check(member)["status"] == "active"
+    _approve_change(member, "member")
+    assert "check skipped" in _committed(member, "approve the migration").stderr
+    approval = _git(member, "rev-parse", "HEAD")
+    (member / "signetum.toml").write_text(MANIFEST)
+    assert _committed(member, "migrate the manifest").returncode == 0
+
+    assert lifecycle.validate(member, "member")["judged_commits"] == [approval]
+
+
+def test_final_judges_unhooked_commits_of_the_batch_and_of_retired_members(tmp_path):
     batch = _combined_batch(tmp_path, commit_check=True)
     commit_approval(batch, "reconcile")
     (batch / "reconciled.txt").write_text("approved combination repair\n")
-    _git(batch, "add", "reconciled.txt")
-    _git(batch, "-c", "core.hooksPath=/dev/null", "commit", "-m", "reconcile both members")
-    unchecked = _git(batch, "rev-parse", "HEAD")
+    unhooked = _unhooked(batch, "reconcile both members")
+    left = tmp_path / "left"
+    tip = _git(left, "rev-parse", "HEAD")
+    retire_record(state_root(batch), "impl/left", tip, {"outcome": "contained"})
+    # The other member's branch moved on after its admission.
+    right = tmp_path / "right"
+    _git(right, "-c", "core.hooksPath=/dev/null", "commit", "--amend", "-m", "rewrite right")
+    (state_root(batch) / "commit-check" / tip).unlink(missing_ok=True)
 
-    with pytest.raises(OperationError, match=unchecked) as refused:
-        lifecycle.validate(batch, "final")
-    assert "git commit --amend --no-edit" in refused.value.expected
-
-    monkeypatch.setenv("GIT_COMMITTER_DATE", "2002-01-01T00:00:00Z")
-    _git(batch, "commit", "--amend", "--no-edit")
     final: Any = lifecycle.validate(batch, "final")
-    assert final["source"] != unchecked
+
+    assert final["judged_commits"] == [tip, unhooked]
     assert len(final["delivery_review"]["inputs"]["member_chain"]) == 2
+
+
+def test_final_refuses_a_violating_batch_commit_with_its_violation(tmp_path):
+    batch = _combined_batch(tmp_path, commit_check=True)
+    commit_approval(batch, "reconcile")
+    decision = batch / "docs/decisions/ADP-new.md"
+    decision.parent.mkdir(parents=True)
+    decision.write_text("# New\n\nStatus: Proposed\n")
+    (batch / "reconciled.txt").write_text("approved combination repair\n")
+    violation = _unhooked(batch, "reconcile with a proposal")
+    decision.unlink()
+    _unhooked(batch, "drop the proposal")
+
+    with pytest.raises(OperationError, match=violation) as refused:
+        lifecycle.validate(batch, "final")
+    assert "adds or modifies proposal decisions" in str(refused.value)
 
 
 def test_commit_check_refuses_member_implementation_before_its_committed_approval(tmp_path):

@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 from change_fixtures import approve_change, commit_approval
 from operation_messages import operation_message, operation_messages
-from signetum import lifecycle, maintenance, operation_records, runtime_identity
+from signetum import commit_check, lifecycle, maintenance, operation_records, runtime_identity
 from signetum import workspace_operations as ops
 from signetum import worktrunk as wt
 from signetum.change_cli import main as change_main
@@ -728,6 +728,7 @@ def test_validated_delivery_keeps_active_runtime_until_cleanup_from_another_chec
     assert opened_batch["commit_check"] == {
         "status": "active",
         "hook": str(root / ".git/hooks/reference-transaction"),
+        "shim": {"path": str(_shim(root)), "status": "intact", "version": commit_check.__version__},
     }
     retried = lifecycle.batch_open(
         root,
@@ -1791,6 +1792,72 @@ def test_foreign_hook_chain_is_probed_and_enforces_approval(repository, monkeypa
     assert refused.returncode != 0
     assert "approval" in refused.stderr
     assert not git_output(member, "for-each-ref", "refs/signetum/probe/")
+
+
+def _shim(root: Path) -> Path:
+    return state_root(root) / "hooks" / "reference-transaction"
+
+
+def test_an_older_engine_leaves_a_newer_shim_alone_and_says_so(repository, monkeypatch, capsys):
+    root, _ = repository
+    shim = _shim(root)
+
+    def install(version: str) -> dict[str, object]:
+        monkeypatch.setattr(commit_check, "__version__", version)
+        found = install_commit_check(root)["shim"]
+        assert isinstance(found, dict)
+        return found
+
+    assert install("9.10.0")["version"] == "9.10.0"
+    newer = shim.read_bytes()
+    capsys.readouterr()
+    kept = install("9.9.0")
+    assert shim.read_bytes() == newer
+    assert (kept["status"], kept["version"]) == ("intact", "9.10.0")
+    assert "9.10.0" in str(kept["note"]) and "9.9.0" in str(kept["note"])
+    assert str(kept["note"]) in capsys.readouterr().err
+
+    # A damaged newer shim still names its writer; the older engine does not take it over.
+    shim.write_bytes(newer + b"exit 0\n")
+    damaged = install("9.9.0")
+    assert (damaged["status"], damaged["version"]) == ("damaged", "9.10.0")
+    assert "note" not in install("9.10.0")
+    assert shim.read_bytes() == newer
+    assert install("9.11.0")["version"] == "9.11.0"
+
+    # Releases up to 0.12.1 wrote the same shim without the version line.
+    shim.write_text(
+        "".join(line for line in shim.read_text().splitlines(True) if "signetum-shim" not in line)
+    )
+    unversioned = commit_check_status(root)
+    assert unversioned["status"] == "active"
+    found = unversioned["shim"]
+    assert isinstance(found, dict)
+    assert found["status"] == "unversioned" and "version" not in found
+    assert install("9.9.0") == {"path": str(shim), "status": "intact", "version": "9.9.0"}
+
+
+@pytest.mark.parametrize("harm", ["missing", "damaged", "foreign"])
+def test_status_verifies_the_shim_despite_a_cached_probe(repository, harm):
+    root, _ = repository
+    assert install_commit_check(root)["status"] == "active"
+    shim = _shim(root)
+    if harm == "missing":
+        shim.unlink()
+    elif harm == "damaged":
+        # The probe line still answers, but no commit would be judged any more.
+        content = shim.read_text()
+        shim.write_text(content.replace("input=$(cat)\n", "exit 0\n"))
+    else:
+        shim.write_text('#!/bin/sh\n: > "$SIGNETUM_COMMIT_CHECK_PROBE"\n')
+
+    check = commit_check_status(root)
+
+    assert check["status"] == "inactive"
+    found = check["shim"]
+    assert isinstance(found, dict)
+    assert found["status"] == ("missing" if harm == "missing" else "damaged")
+    assert "worktree-prepare" in str(check["cause"])
 
 
 def test_check_runs_the_engine_of_the_worktree_updating_the_branch(

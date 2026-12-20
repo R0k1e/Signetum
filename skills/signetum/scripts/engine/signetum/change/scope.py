@@ -355,7 +355,7 @@ def approval_order(
     implementation: str | None = None
     approval: str | None = None
     for commit in commits:
-        action_manifest = _action_manifest(repository, manifest, commit)
+        action_manifest = commit_manifest(repository, manifest, commit)
         paths = git_output(
             repository, "diff-tree", "--no-commit-id", "--name-only", "-r", commit
         ).splitlines()
@@ -405,7 +405,7 @@ def _approval_binds(
     return True
 
 
-def _action_manifest(
+def commit_manifest(
     repository: Path, manifest: RepositoryManifest, commit: str
 ) -> RepositoryManifest:
     """Use the action's path bindings even when later commits change those bindings.
@@ -504,7 +504,7 @@ def require_member_commit(
     parent, the committed approval of each change package the member carries.
     """
 
-    manifest = _action_manifest(repository, manifest, commit)
+    manifest = commit_manifest(repository, manifest, commit)
     root = changes_root(manifest) + "/"
     decisions = manifest.repository.decisions.rstrip("/") + "/"
     paths = git_output(
@@ -550,7 +550,7 @@ def commit_attribution(
     repository: Path, manifest: RepositoryManifest, record: WorkspaceRecord, commit: str
 ) -> Attribution | None:
     """Attribute one direct batch commit without consulting a later tip."""
-    manifest = _action_manifest(repository, manifest, commit)
+    manifest = commit_manifest(repository, manifest, commit)
     parents = git_output(repository, "rev-list", "--parents", "-n", "1", commit).split()[1:]
     if len(parents) != 1:
         return None
