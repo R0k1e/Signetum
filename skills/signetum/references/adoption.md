@@ -244,20 +244,29 @@ This is the only update procedure. Other pages cite it.
 release, downloads its Skill archive, `release-source.json` and `SHA256SUMS`,
 verifies the checksums and the extracted Skill's version and content digest
 against the release metadata, prepares its environment and checks the project's
-`signetum.toml`. It then replaces the Skill folder in place from a staged sibling
-copy, verifies the result and runs no host command; restart the tool's sessions.
+`signetum.toml`. It then replaces each installed copy in place from a staged sibling
+copy, verifies the result and runs no host command; restart the tools' sessions.
+The copies are the running one and those in the Claude Code and Codex user skills
+directories. `copies` reports each one: `updated`, `current`, `ahead` of the
+release, `failed` with its previous content kept, or `unrecognized` and left
+untouched because the folder is not a complete Signetum Skill. One failure makes
+the result `failed` but does not stop the other copies. A copy placed elsewhere
+with `install --skills-dir` is updated by running its own `update`.
 Hook entries name the folder's stable path, so they keep working and need no
 review. A Skill inside a Git work tree, such as a copy committed to a project or
 a checkout a tool points at, is refused; update it through that repository and
 run `setup`. Update when no Agent session is working, because the swap replaces
-the running folder. `identity` reports complete Skill content and actual
+the running folders. `identity` reports complete Skill content and actual
 engine/dependency identity. New project configuration uses manifest format 6 and
 protocol 2. Format 5 remains readable. Omitted evidence fields use the published
 evidence protocol and schema digest.
 
-- `update --check` compares the newest release without preparing or replacing.
+- `update --check` lists every copy with its version and compares it with the
+  newest release without preparing or replacing.
   Offline, unavailable and no-release results are not up-to-date claims.
 - An installed Skill with the released digest, or a newer one, is left unchanged.
+- The `update` of a release up to 0.12.1 replaces only its own copy. Run `update`
+  again from the updated copy to bring the others along.
 - `install --release <tag>` places a specific published release.
 
 Compatible implementation changes require no project edit or commit. An updated
@@ -295,7 +304,16 @@ if [ -x "$shim" ]; then printf '%s\n' "$input" | "$shim" "$@" || exit $?; fi
 
 Preparation verifies the effective chain with a real Git probe. Check status for
 `commit_check.status`: an inactive check warns with its cause and chaining
-snippet. Ready and final refuse commits that skipped the check.
+snippet. Ready and final run the check on every own commit, so a commit the hook
+did not judge needs no remedy unless it violates a rule.
+
+All installed copies share this shim, which carries the version that wrote it. An
+older copy leaves a newer shim unchanged and says so. `commit_check.shim` in status
+reports it as `intact`, `damaged`, `missing` or `unversioned`. A shim written by a
+release up to 0.12.1 is `unversioned`: it works, counts as older, and the next
+preparation by a newer copy replaces it. Such a release does not know the rule and
+still overwrites a newer shim. Ready and final of a newer copy judge the commits
+themselves, so this blocks nothing; `update` removes the cause by updating all copies.
 
 ## Upgrade to 0.8
 

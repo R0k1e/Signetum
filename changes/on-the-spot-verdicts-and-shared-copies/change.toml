@@ -1,0 +1,175 @@
+[change]
+schema_version = 2
+id = "on-the-spot-verdicts-and-shared-copies"
+
+[change.source]
+kind = "human_direction"
+summary = "The Skill is installed once per host, so its copies drift apart, and every copy writes the one commit-hook shim of a repository. An older copy overwrote the shim a newer copy had written, commits then carried no recorded verdict, and ready and final refused them although nothing was wrong with the commits. The owner approved three outcomes: judge a missing verdict on the spot, update every identifiable installed copy at once, and never let an older copy replace a newer shim."
+
+[change.contract]
+version = 1
+approved_base = "94d23898bba9b3423ba052472c59971b07b71817" # pragma: allowlist secret
+
+[[change.contract.requirements]]
+id = "VERDICT-001"
+outcome = "ready and final run the commit check on a commit that has no recorded hook verdict instead of refusing it. A commit that passes gets its verdict recorded and is listed in the output; a commit that violates a rule is refused with the violation. The check reads the commit itself, never the working tree, and a rewritten or forged record is no proof."
+acceptance = [
+    "A compliant commit made where the hook did not run passes ready in a member and final in a batch, is listed once and has its verdict recorded.",
+    "A commit that breaks a commit-check rule is refused with that rule's violation, also when a verdict file for it was written by hand.",
+    "A verdict of a commit does not carry over to its rewritten replacement, and uncommitted working-tree content does not change the result.",
+]
+
+[[change.contract.requirements]]
+id = "UPDATE-002"
+outcome = "update updates every installed copy it can identify with certainty as Signetum, and update --check lists each copy with its version without changing anything. A failure on one copy is reported, leaves that copy intact and does not hide the results of the others."
+acceptance = [
+    "One update run brings the Claude Code and the Codex copy to the released content, also when the running copy is already current.",
+    "A copy whose replacement or verification fails keeps its previous content and is reported, while the other copy is updated.",
+    "A folder that is not a complete Signetum Skill is reported and left untouched, and update --check lists each copy with its version and changes no file.",
+]
+
+[[change.contract.requirements]]
+id = "SHIM-003"
+outcome = "The commit-hook shim carries the version that wrote it. An older engine leaves a newer shim alone and says so. status verifies that the shim exists and is intact and states its version. The documentation states how shims and copies without a version behave and what protects against a released copy that cannot know this rule."
+acceptance = [
+    "An engine older than the shim leaves its bytes unchanged and reports both versions; an equal or newer engine refreshes it.",
+    "status reports a missing, a damaged, an unversioned and an intact shim distinctly, also when the hook probe result is cached.",
+    "A shim without a version is replaced by the next preparation of an engine that knows the rule.",
+]
+
+[change.contract.autonomy]
+allowed = [
+    "Extend the commit check, lifecycle, workflow status, host and distribution owners, and adjust or add tests with temporary homes and repositories.",
+    "Amend the affected decision clauses through this change and reconcile the architecture, Skill, references and the Unreleased changelog.",
+    "Run focused tests and ready in this member.",
+]
+requires_confirmation = ["Delivery, tagging, pushing and release.", "A new setting or any change outside the three outcomes."]
+
+[[change.contract.decisions]]
+id = "on-the-spot-verdicts-and-shared-copies/derive-and-share"
+change_id = "on-the-spot-verdicts-and-shared-copies"
+authority = "changes/on-the-spot-verdicts-and-shared-copies/change.toml#decisions/on-the-spot-verdicts-and-shared-copies/derive-and-share"
+parents = ["batch-engine-handoff/owner", "skill-is-the-distribution/skill-distribution"]
+reason = "The commit check reads only committed objects and the workspace registration, so the gates can derive the same verdict the hook would have given. Deriving it for every commit, recorded or not, is the only way a local file cannot stand in for a verdict; the record then only tells which commits the hook had not seen. History registered before verdict tracking first activated keeps its accepted exemption, because an older engine allowed record revisions there that cannot be repaired without rewriting history. Accepting a record that repeats the commit identity was rejected because anyone who can write the file can write that identity. Installed copies share hooks and state per repository, so they are updated together, each with its own result and rollback. A version and a digest in the shim let an engine order itself against the writer without a registry. A released copy that predates the rule still overwrites the shim: judging on the spot keeps the gates correct, updating all copies removes the cause, and status shows the unversioned shim until a newer engine prepares a workspace. Reopen if deriving verdicts becomes a measurable share of final."
+
+[[change.contract.decisions.clauses]]
+id = "on-the-spot-verdicts-and-shared-copies/hook-chain"
+change_id = "on-the-spot-verdicts-and-shared-copies"
+action = "amend"
+expected = [{ id = "HOOK-CHAIN-001", version = 2 }]
+authority = "changes/on-the-spot-verdicts-and-shared-copies/change.toml#decisions/on-the-spot-verdicts-and-shared-copies/derive-and-share"
+reason = "The gates derive verdicts themselves, and the shim states its writer."
+
+[[change.contract.decisions.clauses.updates]]
+id = "HOOK-CHAIN-001"
+version = 3
+topic = "skill-first-development"
+scope = ["Workspace preparation", "Commit checking", "Status", "Member readiness", "Final validation"]
+statement = "A stable machine-local commit-check shim uses the installed launcher for Skill engines. It carries the version that wrote it and a digest of its content; an engine older than that version leaves it unchanged and says so, and any other engine refreshes it. A shim without a version counts as older. Install-or-verify runs after preparation and functionally probes the effective reference-transaction hook. Foreign hooks are preserved and can chain the shim; status verifies that the shim exists and is intact, states its version, and warns with the cause and the chaining contract when the check is inactive. Ready and final retain immutable attribution and judge every single-parent commit after the registered base with the hook's own check, from the commit and the registration of the workspace that made it. A recorded verdict is never proof; a commit without one that passes is recorded and listed, and a commit that violates a rule, or that no registered, retired or admitted workspace made, is refused. Commits predating registration, history registered before verdict tracking first activated and merges recorded by Signetum operations are exempt."
+rationale = "A hook can be skipped, and an older installed copy can replace it, without anything being wrong with the commits."
+
+[[change.contract.decisions.clauses]]
+id = "on-the-spot-verdicts-and-shared-copies/install-entry"
+change_id = "on-the-spot-verdicts-and-shared-copies"
+action = "amend"
+expected = [{ id = "INSTALL-ENTRY-001", version = 4 }]
+authority = "changes/on-the-spot-verdicts-and-shared-copies/change.toml#decisions/on-the-spot-verdicts-and-shared-copies/derive-and-share"
+reason = "One update covers every identifiable installed copy."
+
+[[change.contract.decisions.clauses.updates]]
+id = "INSTALL-ENTRY-001"
+version = 5
+topic = "skill-installation"
+scope = ["Repository manifest format", "Skill update"]
+statement = "Manifest format stays 5. Omitted evidence fields mean the published evidence protocol and schema digest, and an explicit digest must equal that schema. update resolves the newest published GitHub release of R0k1e/Signetum, downloads its Skill archive, release-source.json and SHA256SUMS, verifies both files against the checksums and the extracted Skill's version and content digest against the release metadata, prepares that candidate's environment and checks the project manifest, then replaces the running copy and the copy in each supported host's user skills directory in place, each from a staged sibling copy. A copy is replaced only when it is a complete Signetum Skill; any other folder is reported and left untouched. Each copy has its own result: a failed swap or verification restores that copy and the others continue. A Skill folder inside a Git work tree is refused; a checkout follows Git and setup. An equal Skill digest or an older release changes nothing, an incompatible manifest returns migration_required before replacement, and --check lists each copy with its version and stays read-only. update runs no host command and never edits a project or hook configuration; a hook names the stable Skill path and survives an update. Skill content identity and engine implementation identity stay separate and share one labeled digest function."
+rationale = "Copies of one Skill share each repository's hook and state, so updating only one of them lets them drift apart and undo each other's work."
+
+[[change.contract.decisions]]
+id = "on-the-spot-verdicts-and-shared-copies/missing-registration"
+change_id = "on-the-spot-verdicts-and-shared-copies"
+authority = "changes/on-the-spot-verdicts-and-shared-copies/change.toml#decisions/on-the-spot-verdicts-and-shared-copies/missing-registration"
+parents = ["on-the-spot-verdicts-and-shared-copies/derive-and-share"]
+reason = "A registration is machine-local and can be pruned, lost or absent in another clone while the commits it made stay in history. Refusing those commits left rewriting history as the only way out, although no commit rule was broken. Everything the check reads except the registered base is in the commit, its parent and their ancestry, so the approval of the packages it carries is still required in its parent."
+
+[[change.contract.decisions.clauses]]
+id = "on-the-spot-verdicts-and-shared-copies/judge-without-registration"
+change_id = "on-the-spot-verdicts-and-shared-copies"
+action = "amend"
+expected = [{ id = "HOOK-CHAIN-001", version = 3 }]
+authority = "changes/on-the-spot-verdicts-and-shared-copies/change.toml#decisions/on-the-spot-verdicts-and-shared-copies/missing-registration"
+reason = "A missing registration is not a violation of a commit rule."
+
+[[change.contract.decisions.clauses.updates]]
+id = "HOOK-CHAIN-001"
+version = 4
+topic = "skill-first-development"
+scope = ["Workspace preparation", "Commit checking", "Status", "Member readiness", "Final validation"]
+statement = "A stable machine-local commit-check shim uses the installed launcher for Skill engines. It carries the version that wrote it and a digest of its content; an engine older than that version leaves it unchanged and says so, and any other engine refreshes it. A shim without a version counts as older. Install-or-verify runs after preparation and functionally probes the effective reference-transaction hook. Foreign hooks are preserved and can chain the shim; status verifies that the shim exists and is intact, states its version, and warns with the cause and the chaining contract when the check is inactive. Ready and final retain immutable attribution and judge every single-parent commit after the registered base with the hook's own check, from the commit and the registration of the workspace that made it. A recorded verdict is never proof; a commit without one that passes is recorded and listed, and a commit that violates a rule is refused. A commit whose workspace registration is missing is judged by its content: the same rules, except the binding of its approval to a registered base, and it is listed; a missing registration is no violation. Commits predating registration, history registered before verdict tracking first activated and merges recorded by Signetum operations are exempt."
+rationale = "A hook can be skipped, an older installed copy can replace it and a registration can be lost, without anything being wrong with the commits."
+
+[[change.contract.decisions]]
+id = "on-the-spot-verdicts-and-shared-copies/unregistered-batch-repair"
+change_id = "on-the-spot-verdicts-and-shared-copies"
+authority = "changes/on-the-spot-verdicts-and-shared-copies/change.toml#decisions/on-the-spot-verdicts-and-shared-copies/unregistered-batch-repair"
+parents = ["on-the-spot-verdicts-and-shared-copies/missing-registration"]
+reason = "A repair committed directly on an authorized batch carries no change package, and its authority is the batch registration. Without that registration the repair would be refused with no way out but rewriting history. Its parent still holds the approvals of the changes it combines."
+
+[[change.contract.decisions.clauses]]
+id = "on-the-spot-verdicts-and-shared-copies/judge-unregistered-repair"
+change_id = "on-the-spot-verdicts-and-shared-copies"
+action = "amend"
+expected = [{ id = "HOOK-CHAIN-001", version = 4 }]
+authority = "changes/on-the-spot-verdicts-and-shared-copies/change.toml#decisions/on-the-spot-verdicts-and-shared-copies/unregistered-batch-repair"
+reason = "A batch repair without its registration has approvals only in its history."
+
+[[change.contract.decisions.clauses.updates]]
+id = "HOOK-CHAIN-001"
+version = 5
+topic = "skill-first-development"
+scope = ["Workspace preparation", "Commit checking", "Status", "Member readiness", "Final validation"]
+statement = "A stable machine-local commit-check shim uses the installed launcher for Skill engines. It carries the version that wrote it and a digest of its content; an engine older than that version leaves it unchanged and says so, and any other engine refreshes it. A shim without a version counts as older. Install-or-verify runs after preparation and functionally probes the effective reference-transaction hook. Foreign hooks are preserved and can chain the shim; status verifies that the shim exists and is intact, states its version, and warns with the cause and the chaining contract when the check is inactive. Ready and final retain immutable attribution and judge every single-parent commit after the registered base with the hook's own check, from the commit and the registration of the workspace that made it. A recorded verdict is never proof; a commit without one that passes is recorded and listed, and a commit that violates a rule is refused. A commit whose workspace registration is missing is judged by its content: the same rules, except the binding of its approval to a registered base, and it is listed; a commit that carries no package itself must follow the approved packages its history brought in after the base. A missing registration is no violation. Commits predating registration, history registered before verdict tracking first activated and merges recorded by Signetum operations are exempt."
+rationale = "A hook can be skipped, an older installed copy can replace it and a registration can be lost, without anything being wrong with the commits."
+
+[[change.contract.decisions]]
+id = "on-the-spot-verdicts-and-shared-copies/single-approval-rule"
+change_id = "on-the-spot-verdicts-and-shared-copies"
+authority = "changes/on-the-spot-verdicts-and-shared-copies/change.toml#decisions/on-the-spot-verdicts-and-shared-copies/single-approval-rule"
+parents = ["on-the-spot-verdicts-and-shared-copies/unregistered-batch-repair"]
+reason = "The premise of the separate repair rule was wrong. Packages that admission merges bring in already belong to the history a repair carries, so the rule for a missing registration judges it. A separate rule would also let a commit without approval pass on a package that only a synchronization brought in."
+
+[[change.contract.decisions.clauses]]
+id = "on-the-spot-verdicts-and-shared-copies/keep-one-approval-rule"
+change_id = "on-the-spot-verdicts-and-shared-copies"
+action = "amend"
+expected = [{ id = "HOOK-CHAIN-001", version = 5 }]
+authority = "changes/on-the-spot-verdicts-and-shared-copies/change.toml#decisions/on-the-spot-verdicts-and-shared-copies/single-approval-rule"
+reason = "One approval rule covers member commits and batch repairs without a registration."
+
+[[change.contract.decisions.clauses.updates]]
+id = "HOOK-CHAIN-001"
+version = 6
+topic = "skill-first-development"
+scope = ["Workspace preparation", "Commit checking", "Status", "Member readiness", "Final validation"]
+statement = "A stable machine-local commit-check shim uses the installed launcher for Skill engines. It carries the version that wrote it and a digest of its content; an engine older than that version leaves it unchanged and says so, and any other engine refreshes it. A shim without a version counts as older. Install-or-verify runs after preparation and functionally probes the effective reference-transaction hook. Foreign hooks are preserved and can chain the shim; status verifies that the shim exists and is intact, states its version, and warns with the cause and the chaining contract when the check is inactive. Ready and final retain immutable attribution and judge every single-parent commit after the registered base with the hook's own check, from the commit and the registration of the workspace that made it. A recorded verdict is never proof; a commit without one that passes is recorded and listed, and a commit that violates a rule is refused. A commit whose workspace registration is missing is judged by its content: the same rules, except the binding of its approval to a registered base, and it is listed; a missing registration is no violation. Commits predating registration, history registered before verdict tracking first activated and merges recorded by Signetum operations are exempt."
+rationale = "A hook can be skipped, an older installed copy can replace it and a registration can be lost, without anything being wrong with the commits."
+
+[[change.execution.steps]]
+id = "STEP-001"
+requirements = ["VERDICT-001"]
+action = "Let the gates derive each commit's verdict through the hook's check, extend the admission tests for skipped hooks, forged verdicts and rewritten commits, and list newly recorded commits."
+
+[[change.execution.steps]]
+id = "STEP-002"
+requirements = ["UPDATE-002"]
+action = "Plan and replace every identified copy with its own rollback and result, and extend the installed-Skill update test."
+
+[[change.execution.steps]]
+id = "STEP-003"
+requirements = ["SHIM-003"]
+action = "Stamp the shim, order engines against it, verify it in status, extend the workspace operation tests and reconcile the Skill, references, architecture and changelog."
+
+[change.approval]
+actor = "Repository owner"
+recorded_at = 2026-12-20
+statement = "The owner approved judging missing commit verdicts on the spot, updating every identifiable installed copy with one update, and never letting an older copy replace a newer hook shim."
+source = "coordinating session 2026-12-20: owner approval of the three outcomes; delivery and release remain separate"

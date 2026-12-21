@@ -31,7 +31,7 @@ its tools. Adoption proposes one project configuration for review. Agent entry
 files, application metadata and dependencies stay project-owned.
 
 Ask the Agent to update Signetum. `update` checks the newest published release
-against the project and replaces the Skill folder in place.
+against the project and replaces every installed copy in place.
 [The update procedure](../skills/signetum/references/adoption.md)
 is the one explanation of checks, failure recovery and the project boundary.
 

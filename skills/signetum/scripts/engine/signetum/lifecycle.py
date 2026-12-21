@@ -27,7 +27,7 @@ from signetum.change.scope import (
     records_only,
     records_only_ancestors,
 )
-from signetum.commit_check import require_checked_commits
+from signetum.commit_check import LISTED_COMMITS, require_checked_commits
 from signetum.decision_claims import clause_claims, owning_workspace, require_distinct_claims
 from signetum.decision_proposals import proposal_paths
 from signetum.delivery import publish_batch
@@ -229,7 +229,9 @@ def _ready_member(repository: Path) -> dict[str, object]:
         for synced, kind in incorporated_syncs(repository, base, source)
         if kind == "delivery"
     )
-    require_checked_commits(repository, base, source, delivery_sources=delivery_sources)
+    listed = require_checked_commits(
+        repository, manifest, base, source, delivery_sources=delivery_sources
+    )
     if records_only_ancestors(repository, changes_root(manifest), base, source):
         try:
             receipt = _admission_evidence(repository, source, manifest)
@@ -248,6 +250,7 @@ def _ready_member(repository: Path) -> dict[str, object]:
                 "checks_started": False,
                 "changes": list(approvals),
                 "receipt": str(_receipt_root(repository) / receipt),
+                **listed,
             }
     parent = Path(tempfile.mkdtemp(prefix="signetum-ready-"))
     execution = parent / "tree"
@@ -272,7 +275,7 @@ def _ready_member(repository: Path) -> dict[str, object]:
         raise InfrastructureError(
             f"qualification worktree could not be removed: {parent}"
         ) from removal_error
-    return result
+    return {**result, **listed}
 
 
 @immutable_git_reads()
@@ -1587,12 +1590,14 @@ def _dispatch(repository: Path, supplied: list[str]) -> dict[str, object]:
                 delivery_authorization={"actor": parsed.actor, "source": parsed.source},
             )
             base, tip = result["base"], result["source"]
+            listed = {name: result[name] for name in LISTED_COMMITS if name in result}
             if not isinstance(base, str) or not isinstance(tip, str):
                 raise AdmissionError("final did not produce exact publication identities")
             result = batch_deliver(
                 repository, parsed.target.resolve(), base, tip, message=publication_message
             )
             result["delivery_authorization"] = {"actor": parsed.actor, "source": parsed.source}
+            result.update(listed)
         else:
             result = validate(repository, "final")
     else:

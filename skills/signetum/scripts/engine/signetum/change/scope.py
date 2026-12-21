@@ -165,14 +165,22 @@ def written_packages(
     root = changes_root(manifest)
     depth = len(PurePosixPath(root).parts)
     written: set[str] = set()
-    for commit in git_output(
-        repository, "rev-list", "--first-parent", "--no-merges", f"{base}..{tip}"
+    # The same queries as member_contribution_paths and the commit check, so one read serves all.
+    for entry in git_output(
+        repository, "log", "--first-parent", "--reverse", "--format=%H%x09%P", f"{base}..{tip}"
     ).splitlines():
+        commit, _, parents = entry.partition("\t")
+        if len(parents.split()) > 1:
+            continue
         for path in git_output(
-            repository, "diff-tree", "--no-commit-id", "--name-only", "-r", commit, "--", root
+            repository, "diff-tree", "--no-commit-id", "--name-only", "-r", commit
         ).splitlines():
             parts = PurePosixPath(path).parts
-            if len(parts) == depth + 2 and parts[-1] == "change.toml":
+            if (
+                path.startswith(f"{root}/")
+                and len(parts) == depth + 2
+                and parts[-1] == "change.toml"
+            ):
                 written.add(parts[depth])
     return tuple(
         sorted(
@@ -355,7 +363,7 @@ def approval_order(
     implementation: str | None = None
     approval: str | None = None
     for commit in commits:
-        action_manifest = _action_manifest(repository, manifest, commit)
+        action_manifest = commit_manifest(repository, manifest, commit)
         paths = git_output(
             repository, "diff-tree", "--no-commit-id", "--name-only", "-r", commit
         ).splitlines()
@@ -405,7 +413,7 @@ def _approval_binds(
     return True
 
 
-def _action_manifest(
+def commit_manifest(
     repository: Path, manifest: RepositoryManifest, commit: str
 ) -> RepositoryManifest:
     """Use the action's path bindings even when later commits change those bindings.
@@ -453,9 +461,9 @@ def require_member_changes(
 
 
 def carried_changes(
-    repository: Path, manifest: RepositoryManifest, base: str, tip: str
+    repository: Path, manifest: RepositoryManifest, base: str, tip: str, *, registered: bool = True
 ) -> tuple[str, ...]:
-    """The approved change packages a member carries, each bound to the member's base."""
+    """The approved change packages a member carries, each bound to its registered base."""
 
     scope = member_scope(repository, manifest, base, tip)
     carried = tuple(
@@ -483,7 +491,7 @@ def carried_changes(
     for change_id in carried:
         package = read_package(repository, manifest, change_id, tip)
         package.require_approval()
-        if package.record.contract.approved_base != base:
+        if registered and package.record.contract.approved_base != base:
             raise ChangeError("consolidated approval does not match the registered workspace base")
     return carried
 
@@ -496,15 +504,21 @@ APPROVAL_FIRST_REMEDY = (
 
 
 def require_member_commit(
-    repository: Path, manifest: RepositoryManifest, base: str, commit: str
+    repository: Path,
+    manifest: RepositoryManifest,
+    base: str,
+    commit: str,
+    *,
+    registered: bool = True,
 ) -> None:
     """Judge one new member commit with the approval order ready applies to every commit.
 
     Approval order applies to implementation commits. Each must follow, in its
     parent, the committed approval of each change package the member carries.
+    Without a registration there is no recorded base to compare the approval with.
     """
 
-    manifest = _action_manifest(repository, manifest, commit)
+    manifest = commit_manifest(repository, manifest, commit)
     root = changes_root(manifest) + "/"
     decisions = manifest.repository.decisions.rstrip("/") + "/"
     paths = git_output(
@@ -513,7 +527,7 @@ def require_member_commit(
     if not _is_implementation(paths, root, decisions):
         return
     try:
-        carried = carried_changes(repository, manifest, base, commit)
+        carried = carried_changes(repository, manifest, base, commit, registered=registered)
         if not carried:
             raise ChangeError("member requires an approved change package")
         required = {
@@ -550,7 +564,7 @@ def commit_attribution(
     repository: Path, manifest: RepositoryManifest, record: WorkspaceRecord, commit: str
 ) -> Attribution | None:
     """Attribute one direct batch commit without consulting a later tip."""
-    manifest = _action_manifest(repository, manifest, commit)
+    manifest = commit_manifest(repository, manifest, commit)
     parents = git_output(repository, "rev-list", "--parents", "-n", "1", commit).split()[1:]
     if len(parents) != 1:
         return None
