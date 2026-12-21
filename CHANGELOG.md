@@ -3,7 +3,7 @@
 This file records user-visible Signetum releases. Earlier RepoSeal entries retain
 their original release history. Git and accepted change records retain reasoning.
 
-## Unreleased
+## 0.13.0 - 2026-12-21
 
 - `ready` and `final` judge a commit that has no recorded hook verdict on the
   spot instead of refusing it. They run the commit check on every own commit,
