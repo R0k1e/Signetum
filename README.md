@@ -34,8 +34,8 @@ sh ~/.claude/skills/signetum/scripts/signetum install --host claude --host codex
 `settings.json` and Codex's `hooks.json`; `--preview` shows the plan and
 `--remove` reverses it. Codex asks once to review the new hook. Without the
 guard, receipts and `batch-deliver`, the only operation that advances the
-delivery branch, still carry the protocol guarantees. `update` replaces the
-Skill folder in place from the newest release.
+delivery branch, still carry the protocol guarantees. `update` replaces
+every installed copy in place from the newest release.
 
 Coming from the `signetum@signetum` plugin? Run the `install` command above: it
 removes a user-scope plugin after the Skill and hook are in place and lists any

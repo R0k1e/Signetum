@@ -2,7 +2,7 @@
 name: signetum
 description: "Develop and deliver code changes with Agents: approved scope, isolated workspaces, validated integration and explicit delivery, for one Agent or many in parallel."
 metadata:
-  version: "0.12.1"
+  version: "0.13.0"
 ---
 
 # Reliable Agent development and delivery
@@ -22,7 +22,8 @@ Worktrunk 0.75 or newer would need Git 2.43. Resolve missing tools before
 promising a usable workspace.
 Read [adoption](references/adoption.md) for setup and the one update procedure.
 `update` checks the newest published release against the project and replaces
-this folder in place; `update --check` is read-only. Ordinary commands other than
+every installed copy it identifies, this one and each host's, in place;
+`update --check` lists the copies with their versions and is read-only. Ordinary commands other than
 `update` and `install --release` stay offline. The optional guard is a host
 PreToolUse hook that `install --host claude|codex` registers together with a
 SessionStart hook that tells the Agent once per session, in adopted repositories
@@ -68,8 +69,9 @@ approval first, never bypass the hook. It also refuses added or modified Propose
 decisions and rewritten delivered commitments, including in records-only commits,
 through the predicates final uses. For a package introduced in the workspace,
 new single-parent commits must leave a valid record once an approved version exists
-in history. Ready and final refuse unchecked commits and explain how to recreate
-them through the hook. Never hand back a member or call it done without a passing
+in history. Ready and final run the same check on every own commit, list those the
+hook had not judged as `judged_commits`, list those whose workspace registration is
+missing as `commits_without_workspace` and refuse a violation. Never hand back a member or call it done without a passing
 `ready` on its current tip. `ready --explain` shows its selection without checks.
 Follow [work and validation](references/worktree-validation.md) during development
 and parallel coordination; use [delivery and recovery](references/delivery-recovery.md)
@@ -198,4 +200,4 @@ if [ -x "$shim" ]; then printf '%s\n' "$input" | "$shim" "$@" || exit $?; fi
 
 Preparation verifies the effective chain with a real Git probe. Check status for
 `commit_check.status`: an inactive check warns with its cause and chaining
-snippet.
+snippet, and `commit_check.shim` states the shim's version and whether it is intact.

@@ -19,7 +19,9 @@ import urllib.parse
 import urllib.request
 import uuid
 import zipfile
+from collections.abc import Callable
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path, PurePosixPath
 
 from installation import data_root
@@ -231,8 +233,11 @@ def _prepare(root: Path, state: Path) -> dict[str, object]:
     return identity
 
 
-def _place(target: Path, source: Path) -> None:
-    """Put a verified copy at target through a staged sibling and two renames."""
+def _place(target: Path, source: Path, verify: Callable[[], None] | None = None) -> None:
+    """Put a verified copy at target through a staged sibling and two renames.
+
+    A failed swap or ``verify`` puts the previous copy back.
+    """
 
     token = uuid.uuid4().hex
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -249,8 +254,12 @@ def _place(target: Path, source: Path) -> None:
             os.replace(target, backup)
         try:
             os.replace(stage, target)
-        except OSError:
+            if verify is not None:
+                verify()
+        except BaseException:
             if backup.exists():
+                if target.exists():
+                    os.replace(target, stage)
                 os.replace(backup, target)
             raise
     finally:
@@ -457,6 +466,17 @@ def install(arguments: argparse.Namespace) -> dict[str, object]:
 # Update ------------------------------------------------------------------------------
 
 
+MIGRATION_GUIDANCE = [
+    "Signetum 0.8 reads schema-5 configuration and schema-1 change records unchanged.",
+    "In a member, set signetum.toml schema_version to 6; use schema_version 2 "
+    "for new change records with approval actor, recorded_at and neutral statement.",
+    "Do not rewrite historical journals or approvals; approval digests and owed "
+    "ledgers are ignored. Pending observations remain visible in delivery review.",
+    "Scope revisions need recording only. Run ready, then the complete final "
+    "in an authorized integration batch; delivery still needs explicit authorization.",
+]
+
+
 def _candidate_status(installed: dict[str, str], candidate: dict[str, str]) -> str:
     """Same digest is current; an older version is ahead; anything else can replace."""
 
@@ -467,67 +487,112 @@ def _candidate_status(installed: dict[str, str], candidate: dict[str, str]) -> s
     return "available"
 
 
+def _copies(running: Path) -> list[dict[str, str]]:
+    """The running copy, then the one each host loads; only a complete Skill has a version."""
+
+    paths = [running, *(hosts.skills_dir(host) / "signetum" for host in hosts.HOSTS)]
+    copies = []
+    for path in dict.fromkeys(path.resolve() for path in paths if os.path.lexists(path)):
+        try:
+            copies.append({"skill": str(path), "status": "installed", **describe(path)})
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            copies.append({"skill": str(path), "status": "unrecognized", "cause": str(error)})
+    return copies
+
+
+def _compare(copies: list[dict[str, str]], candidate: dict[str, str]) -> None:
+    for copy in copies:
+        if copy["status"] == "installed":
+            copy["status"] = _candidate_status(copy, candidate)
+
+
 def check(current: Path) -> dict[str, object]:
     installed = describe(current)
-    candidate = released()
+    copies = _copies(current)
+    try:
+        candidate = released()
+    except (OSError, ValueError, KeyError) as error:
+        return {"status": "unavailable", "cause": str(error), "copies": copies}
     if candidate is None:
-        return {"status": "no_release", "current": installed, "candidate": None}
-    return {
-        "status": _candidate_status(installed, candidate),
-        "current": installed,
-        "candidate": candidate,
-    }
+        status = "no_release"
+    else:
+        _compare(copies, candidate)
+        status = _candidate_status(installed, candidate)
+        if any(copy["status"] == "available" for copy in copies):
+            status = "available"
+    return {"status": status, "current": installed, "candidate": candidate, "copies": copies}
+
+
+def _verify(skill: Path, candidate: dict[str, str], project: Path) -> None:
+    replaced = _invoke(skill, "identity", cwd=project)
+    installed = describe(skill)
+    if (
+        replaced.get("skill") != installed
+        or installed["content_digest"] != candidate["content_digest"]
+    ):
+        raise ValueError("replaced Skill identity differs from the verified release")
 
 
 def update(skill: Path, project: Path) -> dict[str, object]:
-    if _inside_git(skill):
-        raise ValueError(
-            "Skill folder is inside a Git work tree; update it through that repository"
-        )
     installed = describe(skill)
+    copies = _copies(skill)
     candidate = released()
     if candidate is None:
         raise ValueError("no published Signetum release")
-    if _candidate_status(installed, candidate) != "available":
-        return {"status": "current", "current": installed, "candidate": candidate}
-    state = data_root()
-    state.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="download-", dir=state) as temporary:
-        root = _download(candidate, Path(temporary))
-        identity = _prepare(root, state)
-        manifest = project / "signetum.toml"
-        if manifest.exists():
-            snapshot = manifest.read_bytes()
-            try:
-                _invoke(root, "check", "manifest", "--manifest", str(manifest), cwd=project)
-            except ValueError as error:
-                return {"status": "migration_required", "cause": str(error)}
-            if manifest.read_bytes() != snapshot:
-                raise ValueError("project configuration changed during compatibility inspection")
-        _place(skill, root)
-    replaced = _invoke(skill, "identity", cwd=project)
-    if (
-        replaced.get("skill") != describe(skill)
-        or describe(skill)["content_digest"] != candidate["content_digest"]
-    ):
-        raise ValueError("replaced Skill identity differs from the verified release")
-    return {
-        "migration_guidance": [
-            "Signetum 0.8 reads schema-5 configuration and schema-1 change records unchanged.",
-            "In a member, set signetum.toml schema_version to 6; use schema_version 2 "
-            "for new change records with approval actor, recorded_at and neutral statement.",
-            "Do not rewrite historical journals or approvals; approval digests and owed "
-            "ledgers are ignored. Pending observations remain visible in delivery review.",
-            "Scope revisions need recording only. Run ready, then the complete final "
-            "in an authorized integration batch; delivery still needs explicit authorization.",
-        ],
-        "status": "updated",
-        "skill": str(skill),
-        "current": installed,
-        "candidate": candidate,
-        "candidate_engine": identity.get("engine"),
-        "restart_required": True,
-    }
+    _compare(copies, candidate)
+    pending = []
+    for copy in copies:
+        if copy["status"] != "available":
+            continue
+        if _inside_git(Path(copy["skill"])):
+            copy["status"] = "failed"
+            copy["cause"] = (
+                "Skill folder is inside a Git work tree; update it through that repository"
+            )
+        else:
+            pending.append(copy)
+    result: dict[str, object] = {"current": installed, "candidate": candidate, "copies": copies}
+    if pending:
+        state = data_root()
+        state.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="download-", dir=state) as temporary:
+            root = _download(candidate, Path(temporary))
+            identity = _prepare(root, state)
+            manifest = project / "signetum.toml"
+            if manifest.exists():
+                snapshot = manifest.read_bytes()
+                try:
+                    _invoke(root, "check", "manifest", "--manifest", str(manifest), cwd=project)
+                except ValueError as error:
+                    return {**result, "status": "migration_required", "cause": str(error)}
+                if manifest.read_bytes() != snapshot:
+                    raise ValueError(
+                        "project configuration changed during compatibility inspection"
+                    )
+            for copy in pending:
+                path = Path(copy["skill"])
+                try:
+                    _place(path, root, partial(_verify, path, candidate, project))
+                except Exception as error:  # one copy's failure must not hide the others
+                    copy.update(status="failed", cause=str(error))
+                else:
+                    copy.update(
+                        status="updated", previous_version=copy["version"], **describe(path)
+                    )
+    failures = [
+        f"{copy['skill']}: {copy['cause']}" for copy in copies if copy["status"] == "failed"
+    ]
+    updated = any(copy["status"] == "updated" for copy in copies)
+    if updated:
+        result.update(
+            migration_guidance=MIGRATION_GUIDANCE,
+            skill=str(skill),
+            candidate_engine=identity.get("engine"),
+            restart_required=True,
+        )
+    if failures:
+        return {**result, "status": "failed", "cause": "; ".join(failures)}
+    return {**result, "status": "updated" if updated else "current"}
 
 
 def main(arguments: list[str] | None = None) -> int:
@@ -541,8 +606,12 @@ def main(arguments: list[str] | None = None) -> int:
     sources.add_argument("--release", help="A published tag such as v0.5.0, or latest.")
     sources.add_argument("--remove", action="store_true", help="Remove the guard and the Skill.")
     installer.add_argument("--preview", action="store_true", help="Report the plan only.")
-    updater = commands.add_parser("update", help="Replace this Skill with the newest release.")
-    updater.add_argument("--check", action="store_true", help="Read-only release comparison.")
+    updater = commands.add_parser(
+        "update", help="Replace every installed copy with the newest release."
+    )
+    updater.add_argument(
+        "--check", action="store_true", help="List every copy with its version; read-only."
+    )
     args = parser.parse_args(arguments)
     try:
         if args.operation == "install":
@@ -551,7 +620,7 @@ def main(arguments: list[str] | None = None) -> int:
             result = check(SKILL)
         else:
             result = update(SKILL, Path.cwd())
-        failed = result["status"] in {"migration_required", "failed"}
+        failed = result["status"] in {"migration_required", "failed", "unavailable"}
     except (OSError, ValueError, KeyError, subprocess.SubprocessError, zipfile.BadZipFile) as error:
         status = "unavailable" if getattr(args, "check", False) else "failed"
         result, failed = {"status": status, "cause": str(error)}, True

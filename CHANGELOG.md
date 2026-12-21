@@ -3,6 +3,28 @@
 This file records user-visible Signetum releases. Earlier RepoSeal entries retain
 their original release history. Git and accepted change records retain reasoning.
 
+## 0.13.0 - 2026-12-21
+
+- `ready` and `final` judge a commit that has no recorded hook verdict on the
+  spot instead of refusing it. They run the commit check on every own commit,
+  from the commit itself; one that passes without a verdict gets it recorded and
+  is listed as `judged_commits`, and a violation is refused by name. A commit
+  whose workspace registration is gone, for example pruned or made in another
+  clone, is judged by its content and listed as `commits_without_workspace`. A verdict
+  file or a `git replace` entry is no proof. History registered before verdict
+  tracking first activated stays exempt.
+- `update` updates every installed copy it can identify: the running one and
+  those in the Claude Code and Codex user skills directories. `update --check`
+  lists each copy with its version. Each copy has its own result in `copies`; one
+  that fails keeps its previous content and the others still update. A folder
+  that is not a complete Signetum Skill is reported and left alone.
+- The commit-check shim, which all copies share in a repository, carries the
+  version that wrote it. An older engine leaves a newer shim unchanged and says
+  so, and `status` reports whether the shim is intact, damaged, missing or
+  unversioned. Releases up to 0.12.1 do not know this rule and can still replace
+  the shim; `ready` and `final` then judge the commits themselves, and one
+  `update` brings all copies to a release that does.
+
 ## 0.12.1 - 2026-12-05
 
 0.12.0 was prepared but never published; this release carries its changes.

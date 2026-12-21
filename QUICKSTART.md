@@ -82,6 +82,6 @@ The [documentation map](docs/README.md) routes configuration and operation detai
 ## Update the Skill
 
 Ask the Agent to run `update`. It checks the newest release against your project
-and replaces the Skill folder in place; restart the sessions afterwards. Hook
+and replaces every installed copy in place; restart the sessions afterwards. Hook
 entries keep working. The one procedure is
 [the update section](skills/signetum/references/adoption.md#update-the-skill).

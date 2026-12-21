@@ -17,7 +17,10 @@ SCRIPTS = Path(__file__).parents[2] / "skills/signetum/scripts"
 
 
 @pytest.fixture
-def distribution(monkeypatch):
+def distribution(monkeypatch, tmp_path):
+    # Update looks for installed copies; these tests never see the real ones.
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path / "codex"))
     monkeypatch.syspath_prepend(str(SCRIPTS))
     spec = importlib.util.spec_from_file_location("skill_distribution", SCRIPTS / "distribution.py")
     assert spec is not None and spec.loader is not None

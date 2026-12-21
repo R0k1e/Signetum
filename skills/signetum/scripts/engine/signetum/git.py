@@ -31,6 +31,14 @@ _READS: ContextVar[dict[tuple[Path, tuple[str, ...]], subprocess.CompletedProces
 )
 
 
+_HISTORY_FLAGS = {
+    "diff-tree": {"--no-commit-id", "--name-only", "-r"},
+    "rev-list": {"--first-parent", "--merges", "--no-merges", "--reverse", "--not"},
+    "log": {"--first-parent", "--reverse", "--format=%H%x09%P"},
+    "ls-tree": {"-r", "-d", "-z", "--name-only"},
+}
+
+
 @contextmanager
 def immutable_git_reads() -> Iterator[None]:
     """Reuse exact object and ancestry queries only within one review lifetime."""
@@ -61,6 +69,18 @@ def _immutable_query(arguments: tuple[str, ...]) -> bool:
             and len(operands) == 2
             and all(re.fullmatch(identity, value) for value in operands)
         )
+    if arguments and arguments[0] in _HISTORY_FLAGS:
+        # Exact commits and path filters; any other flag could name refs or tolerate absence.
+        end = arguments.index("--") if "--" in arguments else len(arguments)
+        flags = {value for value in arguments[1:end] if value.startswith("-")}
+        operands = [value for value in arguments[1:end] if not value.startswith("-")]
+        return (
+            flags <= _HISTORY_FLAGS[arguments[0]]
+            and bool(operands)
+            and all(re.fullmatch(rf"{identity}(\.\.{identity})?", value) for value in operands)
+        )
+    if arguments == ("rev-parse", "--git-common-dir"):
+        return True
     if not arguments or arguments[0] not in {"show", "cat-file", "ls-tree", "rev-parse"}:
         return False
     operands = [value for value in arguments[1:] if not value.startswith("-")]
@@ -83,6 +103,8 @@ def isolated_git_environment(source: Mapping[str, str] | None = None) -> dict[st
         if name not in repository_context
     }
     environment["GIT_TERMINAL_PROMPT"] = "0"
+    # A refs/replace entry would answer for a commit with another commit's content.
+    environment["GIT_NO_REPLACE_OBJECTS"] = "1"
     return environment
 
 

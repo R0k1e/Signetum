@@ -19,7 +19,7 @@ BOOTSTRAP = {
     "setup": "Prepare this installed Skill's isolated environment.",
     "identity": "Show complete Skill and engine identities.",
     "install": "Place this Skill for --host claude/codex or --skills-dir and register the guard.",
-    "update": "Replace this Skill in place with the newest release. --check is read-only.",
+    "update": "Replace every installed host copy with the newest release. --check lists them.",
 }
 
 
