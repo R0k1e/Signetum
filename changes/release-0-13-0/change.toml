@@ -1,0 +1,40 @@
+[change]
+schema_version = 2
+id = "release-0-13-0"
+
+[change.source]
+kind = "human_direction"
+summary = "Publish the authorized Signetum 0.13.0 release of on-the-spot commit verdicts, updates of all identified installed Skill copies, and versioned commit-check shims. The hosted validation of main (GitHub Actions run 50607165000) also found filelock 4.2.4 in the maintainer environment affected by thirty advisories; the audit reports 4.3.0 as the fixing version for all of them."
+
+[change.approval]
+actor = "Repository owner"
+recorded_at = 2026-12-21
+statement = "The owner authorized publishing Signetum 0.13.0, including delivery and tagging, and the coordinator authorized the minimal dependency repair necessary to pass the existing release checks."
+
+[change.contract]
+version = 1
+approved_base = "6a1615d754bde785c241c3ed7342b40671930b2d" # pragma: allowlist secret
+
+[[change.contract.requirements]]
+id = "IDENTITY-001"
+outcome = "The package, Skill and both lockfiles consistently identify 0.13.0."
+acceptance = ["The Skill and package versions agree, and locked environment and package build checks pass."]
+
+[[change.contract.requirements]]
+id = "NOTES-002"
+outcome = "The reviewed 0.13.0 changelog section describes the three approved user outcomes."
+acceptance = ["Release-note extraction finds exactly one nonempty 0.13.0 section."]
+
+[[change.contract.requirements]]
+id = "AUDIT-003"
+outcome = "The maintainer environment uses the minimal filelock version that fixes the reported vulnerabilities."
+acceptance = ["The development lock resolves filelock 4.3.0 and the declared dependency audit passes without a waiver."]
+
+[change.contract.autonomy]
+allowed = ["Update the version identities, release notes and the filelock lock entry; validate and deliver the release."]
+requires_confirmation = ["Additional behavior, schema or unrelated dependency changes."]
+
+[[change.execution.steps]]
+id = "STEP-RELEASE"
+requirements = ["IDENTITY-001", "NOTES-002", "AUDIT-003"]
+action = "Set the versions, freeze the reviewed notes, resolve the filelock fix, run ready and final with the feature member, validate CI on the delivered source and publish its tag."
