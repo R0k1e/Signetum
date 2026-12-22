@@ -48,6 +48,20 @@ from signetum.validation.review import member_recovery_review, recovery_projecti
 from signetum.waivers import WaiverError, load_waivers
 from signetum.workspaces import branch_name, recorded_base, require_clean
 
+BATCH_KINDS = frozenset({"final", "batch-ready"})
+"""Kinds that validate a batch tip and bind it for publication."""
+
+LIFECYCLE_PREFIX = {"batch-ready": "batch-ready"}
+"""Lifecycle receipt prefixes that differ from the executed gate name."""
+
+
+def combined_paths(repository: Path, base: str, source: str) -> tuple[str, ...]:
+    """Every path the batch changes since its recorded base: the combined impact."""
+    changed = git_output(
+        repository, "diff", "--name-only", "-z", "--no-renames", base, source, strip=False
+    )
+    return tuple(sorted(path for path in changed.split("\0") if path))
+
 
 class ValidationConfiguration(Protocol):
     def __call__(
@@ -125,8 +139,14 @@ def validate_workspace(
     delivery_authorization: dict[str, str] | None = None,
     prepare: Callable[[], PreparationResult | None] | None = None,
 ) -> dict[str, object]:
-    """Validate one workspace; ``prepare`` runs only when a selected shard will execute."""
-    if kind == "final":
+    """Validate one workspace; ``prepare`` runs only when a selected shard will execute.
+
+    ``batch-ready`` is ready in a batch: final's review, source checks and publication
+    binding for the exact batch tip, with the member gate selected by the impact of
+    the batch's change since its recorded base instead of the complete final gate.
+    """
+    batch_kind = kind in BATCH_KINDS
+    if batch_kind:
         require_batch_engine(repository)
     elif delivery_authorization is not None:
         raise AdmissionError("delivery authorization belongs to final only")
@@ -136,18 +156,18 @@ def validate_workspace(
     if execution_root is not None and git_output(execution, "rev-parse", "HEAD") != source:
         raise AdmissionError("qualification worktree is not the member commit")
     manifest = load_manifest(execution / "signetum.toml")
-    base = None if kind == "final" else recorded_base(repository)
+    base = None if batch_kind else recorded_base(repository)
     if base is not None and source == git_output(repository, "rev-parse", base):
         raise AdmissionError("source has no commits beyond the approved base")
     carried: tuple[str, ...] = ()
     listed: dict[str, list[str]] = {}
     if base is not None:
         carried = qualify_member(repository, manifest, base, source)
-    evidence_base = recorded_base(repository) if kind == "final" else None
+    evidence_base = recorded_base(repository) if batch_kind else None
     scope = None
     member_recoveries = []
     review_started = perf_counter()
-    if kind == "final":
+    if batch_kind:
         if evidence_base is None:
             raise AdmissionError("final has no recorded batch base")
         require_source_admission(repository, manifest, evidence_base, source)
@@ -204,7 +224,7 @@ def validate_workspace(
         except DeviationError as error:
             raise AdmissionError(f"carried approval is unavailable: {error}") from error
     manifest = load_manifest(execution / "signetum.toml")
-    gate = "member" if kind == "member" else "final"
+    gate = "final" if kind == "final" else "member"
     declared_manifest = manifest
     selected = None
     member_shards: tuple[str, ...] | None = None
@@ -214,6 +234,19 @@ def validate_workspace(
             manifest,
             member_contribution_paths(repository, base, source),
             base=base,
+            source=source,
+        )
+        manifest, selected = resolved.manifest, resolved.selection
+        member_shards, deferred = select_member_shards(manifest, selected)
+        selected = with_deferred_world(selected, deferred)
+    elif kind == "batch-ready":
+        if evidence_base is None:
+            raise AdmissionError("batch ready has no recorded batch base")
+        resolved = select_repository(
+            repository,
+            manifest,
+            combined_paths(repository, evidence_base, source),
+            base=evidence_base,
             source=source,
         )
         manifest, selected = resolved.manifest, resolved.selection
@@ -300,7 +333,7 @@ def validate_workspace(
         require_clean(execution)
     except AdmissionError as error:
         raise ValidationExecutionError(str(error)) from error
-    if kind == "final":
+    if batch_kind:
         if evidence_base is None:
             raise AdmissionError("final has no recorded batch base")
         if (
@@ -369,7 +402,7 @@ def validate_workspace(
             "binding": perf_counter() - validated_at,
         }
     lifecycle_receipt = receipt_path.with_name(
-        receipt_path.name.replace(f"{gate}-", f"{gate}-lifecycle-")
+        receipt_path.name.replace(f"{gate}-", f"{LIFECYCLE_PREFIX.get(kind, gate)}-lifecycle-")
     )
     lifecycle_receipt.write_text(
         json.dumps(payload, sort_keys=True, separators=(",", ":")) + "\n", encoding="utf-8"
@@ -378,7 +411,7 @@ def validate_workspace(
     return {
         **payload,
         **({"preparation": preparation} if prepare is not None else {}),
-        "status": "ready" if kind == "member" else "final",
+        "status": "final" if kind == "final" else "ready",
         "receipt": str(lifecycle_receipt),
         **listed,
     }

@@ -457,14 +457,15 @@ def test_admission_recomputes_selection_proof_even_when_the_commands_are_unchang
     (member / ".selection-note").write_text("A changed producer proof.")
     assert git_output(member, "rev-parse", "HEAD") == ready["source"]
     assert not git_output(member, "status", "--porcelain")
-    with pytest.raises(runtime.AdmissionError, match="no evidence"):
-        runtime.batch_open(
-            root,
-            (member,),
-            actor="Owner",
-            source="Owner authorized the fixture batch",
-            messages=operation_messages(1),
-        )
+    # The changed proof voids the ready evidence; the member enters without its own ready.
+    opened = runtime.batch_open(
+        root,
+        (member,),
+        actor="Owner",
+        source="Owner authorized the fixture batch",
+        messages=operation_messages(1),
+    )
+    assert opened["admitted"][0]["ready_evidence"] == ""
     assert git_output(root, "rev-parse", "main") == base
 
 

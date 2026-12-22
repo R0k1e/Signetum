@@ -37,7 +37,10 @@ def execution_review_inputs(
     fingerprints: dict[str, str] = {}
     for member in members:
         name = member["ready_evidence"]
-        if not name or Path(name).name != name:
+        if not name:
+            # Admitted without its own ready; the batch credential covers it.
+            continue
+        if Path(name).name != name:
             raise AdmissionError("admitted member evidence has an invalid receipt path")
         try:
             fingerprint = hashlib.sha256((receipt_root / name).read_bytes()).hexdigest()

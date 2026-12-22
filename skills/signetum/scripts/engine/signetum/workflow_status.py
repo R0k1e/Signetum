@@ -6,6 +6,7 @@ delivery branch; cleanup proves it again against a fresh fetch before removal.
 
 import json
 from pathlib import Path
+from typing import Any
 
 from signetum import runtime_identity
 from signetum.change.scope import (
@@ -20,9 +21,11 @@ from signetum.development_log import DevelopmentSnapshot
 from signetum.engine_pin import engine_status
 from signetum.evidence.receipts import ArtifactIdentity, EvidenceReceipt, ReceiptError
 from signetum.gate_records import failed_tip, pending_admissions
-from signetum.git import git_output, repository_path
+from signetum.git import GitError, git_output, repository_path
 from signetum.manifest import ManifestError, load_manifest
-from signetum.policy import delivery_policy
+from signetum.operations import AdmissionError
+from signetum.policy import delivery_policy, required_delivery_level
+from signetum.provenance import members_and_plans
 from signetum.publication_binding import final_engine
 from signetum.serialization import contract_mapping
 from signetum.source_authority import authority_roots, source_path
@@ -46,6 +49,35 @@ def _manifest_cause(repository: Path) -> str | None:
     except ManifestError as error:
         return str(error)
     return None
+
+
+def _batch_status(repository: Path, base: str, source: str, ready_current: bool) -> dict[str, Any]:
+    """Admitted members, which lack their own ready, batch ready currency and target level."""
+    members: list[dict[str, object]] = []
+    if git_output(repository, "rev-list", "--first-parent", "--merges", f"{base}..{source}"):
+        try:
+            admitted, _ = members_and_plans(repository, base, source)
+        except (AdmissionError, ManifestError, GitError):
+            admitted = []
+        members = [
+            {
+                "branch": item["branch"],
+                "original": item["original"],
+                "own_ready": bool(item["ready_evidence"]),
+            }
+            for item in admitted
+        ]
+    try:
+        target = delivery_policy(repository).branch
+        requires = required_delivery_level(repository, base, source, target)
+    except (ManifestError, GitError):
+        target, requires = None, "final"
+    return {
+        "members": members,
+        "admitted_without_ready": [item["branch"] for item in members if not item["own_ready"]],
+        "ready": {"current": ready_current, "source": source},
+        "delivery": {"target": target, "requires": requires},
+    }
 
 
 def workflow_status(
@@ -106,6 +138,7 @@ def workflow_status(
     )
     receipts = []
     has_final = False
+    has_batch_ready = False
     current_engine = None
     # Evidence of an ancestor stands while only change records changed since.
     evidenced = {source}
@@ -124,15 +157,18 @@ def workflow_status(
                 for a in artifacts
             ):
                 continue
-            if "final" in receipt.execution.gates:
+            batch_ready = payload.get("kind") == "batch-ready"
+            if "final" in receipt.execution.gates or batch_ready:
                 if current_engine is None:
                     current_engine = runtime_identity.identity()
                 if final_engine(payload) != current_engine:
                     continue
-                has_final = True
+                has_final = has_final or not batch_ready
+                has_batch_ready = has_batch_ready or batch_ready
             receipts.append(
                 {
                     "path": str(path),
+                    **({"kind": "batch-ready"} if batch_ready else {}),
                     "gates": list(receipt.execution.gates),
                     "source_current": not dirty,
                     "validated_at": payload.get("validated_at"),
@@ -140,6 +176,11 @@ def workflow_status(
             )
         except (OSError, ValueError, KeyError, TypeError, ReceiptError):
             continue
+    batch = (
+        _batch_status(repository, workspace.base, source, has_batch_ready)
+        if workspace is not None and workspace.kind == "batch" and not merging
+        else None
+    )
     order = None
     approved = tuple(str(c["id"]) for c in changes if c["approved"] and c["status"] == "active")
     if (
@@ -186,7 +227,9 @@ def workflow_status(
             "ready; a member that keeps it cannot be readied or admitted."
         )
     elif workspace.kind == "batch":
-        if has_final:
+        if has_final or (
+            has_batch_ready and batch is not None and batch["delivery"]["requires"] == "ready"
+        ):
             next_action = "Inspect the generated review and explicitly authorize delivery."
         elif failed_tip(repository, branch, "final") == source:
             next_action = (
@@ -195,8 +238,16 @@ def workflow_status(
                 "batch; final lists it under combination repairs. For a legacy batch, "
                 "commit its batch-owned approval before the fix. Then rerun final."
             )
+        elif has_batch_ready:
+            next_action = (
+                "Batch ready is current, but the delivery target requires final; "
+                "run final on this frozen batch."
+            )
         else:
-            next_action = "Run final on this frozen batch."
+            next_action = (
+                "Run final on this frozen batch, or ready in this batch where the delivery "
+                "target accepts batch ready."
+            )
     elif receipts:
         next_action = (
             "Name this member for batch admission; admission rechecks current tools and selection."
@@ -253,6 +304,7 @@ def workflow_status(
         "observation_counts": dict(sorted(counts.items())),
         "pending": pending,
         **({"pending_admissions": waiting} if waiting else {}),
+        **({"batch": batch} if batch is not None else {}),
         "receipts": receipts,
         "workspaces": workspaces,
         **({"stalled_workspaces": stalled} if stalled else {}),

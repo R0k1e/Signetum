@@ -85,7 +85,7 @@ from signetum.operations import (
     OperationError,
     OperationFailed,
 )
-from signetum.policy import delivery_policy
+from signetum.policy import delivery_policy, required_delivery_level
 from signetum.preparation import PreparationResult
 from signetum.provenance import attested_base as _attested_base
 from signetum.provenance import members_and_plans as _delivery_provenance
@@ -97,7 +97,7 @@ from signetum.synchronization import incorporated_syncs, member_contribution_pat
 from signetum.validation import (
     ValidationGraph,
 )
-from signetum.validation.admission import find_member_evidence
+from signetum.validation.admission import MissingMemberEvidence, find_member_evidence
 from signetum.validation.configuration import member_shards as _member_shards
 from signetum.validation.configuration import with_deferred_world
 from signetum.validation.execution import (
@@ -283,8 +283,11 @@ def validate(
     repository: Path, kind: str, *, delivery_authorization: dict[str, str] | None = None
 ) -> dict[str, object]:
     if kind == "member":
-        return _ready_member(repository)
-    if kind != "final":
+        if not _is_batch(repository):
+            return _ready_member(repository)
+        # ready in a batch validates the batch's exact tip for its combined change.
+        kind = "batch-ready"
+    elif kind != "final":
         return _validate_held(repository, kind, delivery_authorization=delivery_authorization)
     with _exclusive_batch(repository):
         record = read_record(_state_root(repository), _branch(repository))
@@ -295,8 +298,16 @@ def validate(
         _require_clean(repository)
         proposals = _proposal_paths(repository)
         if proposals:
-            raise AdmissionError(f"final refuses proposal decisions: {', '.join(proposals)}")
+            operation = "final" if kind == "final" else "batch ready"
+            raise AdmissionError(f"{operation} refuses proposal decisions: {', '.join(proposals)}")
         return _validate_held(repository, kind, delivery_authorization=delivery_authorization)
+
+
+def _is_batch(repository: Path) -> bool:
+    try:
+        return read_record(_state_root(repository), _branch(repository)).kind == "batch"
+    except (WorkspaceError, AdmissionError):
+        return False
 
 
 def _validate_held(
@@ -361,6 +372,26 @@ def _admission_evidence(member: Path, tip: str, manifest: RepositoryManifest) ->
             except AdmissionError:
                 continue
         raise missing
+
+
+def _optional_ready_evidence(
+    member: Path, base: str, tip: str, manifest: RepositoryManifest
+) -> str:
+    """The member's ready evidence for ``tip``, or "" for a member admitted without it.
+
+    Ready judged every own commit; without it admission runs the same commit check,
+    so a member is never admitted on commits nothing judged.
+    """
+
+    try:
+        return _admission_evidence(member, tip, manifest)
+    except MissingMemberEvidence:
+        pass
+    delivery_sources = tuple(
+        synced for synced, kind in incorporated_syncs(member, base, tip) if kind == "delivery"
+    )
+    require_checked_commits(member, manifest, base, tip, delivery_sources=delivery_sources)
+    return ""
 
 
 def ready_evidence(member: Path) -> str | None:
@@ -563,10 +594,12 @@ def _admit_held(
             incoming_workspace=lambda _, name=member_branch: f"workspace {name}",
             existing_workspace=owning_workspace(batch, f"batch {batch_branch}"),
         )
-        ready_evidence = _admission_evidence(member, member_tip, member_manifest)
+        ready_evidence = _optional_ready_evidence(member, member_base, member_tip, member_manifest)
         patch_id = _stable_patch_id(member, delivered_base, member_tip)
         message = messages[position]
-        evidence_digest = evidence_sha256(batch, _receipt_root(member), ready_evidence)
+        evidence_digest = (
+            evidence_sha256(batch, _receipt_root(member), ready_evidence) if ready_evidence else ""
+        )
         intent = OperationIntent(
             kind="admission",
             branch=batch_branch,
@@ -599,6 +632,7 @@ def _admit_held(
                 **record,
                 "patch_id": patch_id,
                 "ready_evidence": ready_evidence,
+                "own_ready": bool(ready_evidence),
                 "plan": list(plans),
                 "admission_commit": admission_commit,
             }
@@ -1374,30 +1408,14 @@ def _deliver_held(
     recorded_base = _recorded_base(source)
     if recorded_base != expected_base:
         raise AdmissionError("recorded batch base differs from expected base")
-    final_receipts = sorted(_receipt_root(source).glob("final-*.json"), reverse=True)
-    if not final_receipts:
-        raise AdmissionError("no final receipt exists")
-    engine = runtime_identity.identity()
-    exact = False
-    for matching_receipt in final_receipts:
-        payload = json.loads(matching_receipt.read_text(encoding="utf-8"))
-        if (
-            payload.get("source") == expected_tip
-            and payload.get("base") == expected_base
-            and payload.get("valid") is True
-        ):
-            exact = True
-            if final_engine(payload) == engine:
-                break
-    else:
-        if exact:
-            raise AdmissionError("final receipt lacks the current engine identity; rerun final")
-        raise AdmissionError("final receipt does not bind the expected batch tip")
-    binding = require_publication_binding(source, payload, source=expected_tip, base=expected_base)
-
     target_branch = _branch(target)
     if target_branch != delivery_policy(source).branch:
         raise AdmissionError("target branch is not the repository-declared delivery branch")
+    required = required_delivery_level(source, expected_base, expected_tip, target_branch)
+    matching_receipt, payload = _delivery_credential(
+        source, expected_base, expected_tip, target_branch, required
+    )
+    binding = require_publication_binding(source, payload, source=expected_tip, base=expected_base)
     bound_at = perf_counter()
     publication = publish_batch(
         source,
@@ -1421,7 +1439,13 @@ def _deliver_held(
         "remote": publication.remote,
         "members": binding.members,
         "plans": binding.plans,
-        "validation": {"final_receipt": str(matching_receipt), "source": expected_tip},
+        "validation": {
+            "level": payload.get("kind"),
+            "required": required,
+            "receipt": str(matching_receipt),
+            **({"final_receipt": str(matching_receipt)} if payload.get("kind") == "final" else {}),
+            "source": expected_tip,
+        },
         "cleanup": {
             "status": "pending",
             "command": ["signetum", "maintenance", "cleanup", "--all-delivered"],
@@ -1432,6 +1456,47 @@ def _deliver_held(
             "publication": perf_counter() - bound_at,
         },
     }
+
+
+CREDENTIAL_KINDS = {"final": ("final",), "ready": ("final", "batch-ready")}
+"""The lifecycle receipt kinds each required delivery level accepts."""
+
+
+def _delivery_credential(
+    source: Path, base: str, tip: str, target_branch: str, required: str
+) -> tuple[Path, dict[str, object]]:
+    """The newest valid credential of an accepted kind for the exact tip, base and engine."""
+
+    accepted = CREDENTIAL_KINDS[required]
+    root = _receipt_root(source)
+    receipts = sorted(
+        (path for kind in accepted for path in root.glob(f"{kind}-lifecycle-*.json")),
+        key=lambda path: path.stat().st_mtime,
+        reverse=True,
+    )
+    engine = runtime_identity.identity()
+    exact = False
+    for path in receipts:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        if (
+            payload.get("kind") in accepted
+            and payload.get("source") == tip
+            and payload.get("base") == base
+            and payload.get("valid") is True
+        ):
+            exact = True
+            if final_engine(payload) == engine:
+                return path, payload
+    rerun = "final" if required == "final" else "ready or final"
+    if exact:
+        raise AdmissionError(
+            f"the {required} credential lacks the current engine identity; rerun {rerun}"
+        )
+    raise AdmissionError(
+        f"target {target_branch} requires a {required} credential for the exact batch tip "
+        f"and base; none binds {tip}",
+        expected=f"run {rerun} in the batch for its current tip",
+    )
 
 
 def _remote_branch_tip(repository: Path, branch: str) -> str:

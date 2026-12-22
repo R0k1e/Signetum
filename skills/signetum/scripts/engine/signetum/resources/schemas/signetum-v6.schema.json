@@ -365,6 +365,29 @@
         "branch": {
           "type": "string",
           "minLength": 1
+        },
+        "targets": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "branch",
+              "requires"
+            ],
+            "properties": {
+              "branch": {
+                "type": "string",
+                "minLength": 1
+              },
+              "requires": {
+                "enum": [
+                  "ready",
+                  "final"
+                ]
+              }
+            }
+          }
         }
       }
     }
