@@ -185,7 +185,8 @@ Order work so each check runs once. Settle dependency and lockfile updates
 once, since they change validation inputs and rerun every shard. Commit every
 non-record deliverable, including acceptance documentation, before final; keep
 acceptance conclusions in the change journal, where records-only commits keep
-ready evidence. Any later commit outside change records needs a new ready and final.
+ready evidence. Any later commit outside change records needs a new ready and final, or a new
+batch ready where the delivery target accepts it.
 
 Preserve unrelated files and processes. Stop at a clean ready unless integration
 or delivery is authorized. Validation never appends its own success to source.
@@ -216,9 +217,13 @@ workers at once. When final fails, fix the whole failure list in one round and
 rerun final once. Signetum does not schedule Agents; `status` lists member
 workspaces that hold uncommitted changes without a recent commit and members
 with no commit beyond their base, so the coordinator can find stalled work.
-The named integration owner admits exact ready tips, handles conflicts and runs
-complete final. A later member change needs fresh ready and admission. A clean
-Git merge does not establish semantic compatibility; validate the integrated
+The named integration owner admits exact member tips, handles conflicts and runs
+the batch validation the delivery target requires. Admission needs an approved,
+committed and clean member, not its own ready, so members that build one feature
+together can be admitted as a group without a complete member gate each and
+validated once by `ready` in the batch, as [delivery and recovery](delivery-recovery.md#group-validation-and-delivery-levels)
+describes. A later member change needs a new admission and a new batch validation.
+A clean Git merge does not establish semantic compatibility; validate the integrated
 behavior and reconcile conflicting decisions through the ordinary protocol.
 
 ### Stacked members

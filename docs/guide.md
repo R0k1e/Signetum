@@ -20,8 +20,10 @@ remains usable within its scope; human acceptance is a separate state.
 ## Parallel development
 
 Agree on member outcomes, shared interfaces, dependencies and an integration
-owner. Each Agent develops in an isolated worktree. Named ready members are
-integrated and the complete frozen result is validated before delivery. Your
+owner. Each Agent develops in an isolated worktree. Named approved members are
+integrated, with or without their own ready, and the frozen result is validated
+before delivery: by final, or by `ready` in the batch where the repository
+declares that its delivery target accepts it. Your
 Agent host launches the Agents; Signetum does not provide a global scheduler.
 
 ## Setup and updates

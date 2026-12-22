@@ -5,7 +5,9 @@ Use the repository's seven lifecycle operations: `workspace-open`, `ready`,
 Use separate local maintenance utilities only within their authorization.
 Approval to implement or passing validation does not authorize publication.
 
-Named ready members enter a batch through admission. Deliver what is ready,
+Named members enter a batch through admission. A member needs its approved change
+record, committed approval, intact journal ancestry, commits the commit check
+accepts and a clean committed tip; its own ready is optional. Deliver what is ready,
 round by round, as a merge queue does: whenever admitted members exist and no
 final is running, run final and deliver under the owner's authorization. Members
 that pass ready while a final runs open the next batch, which synchronizes with
@@ -35,7 +37,7 @@ attested base and the member's own delivered base, the merge base of its tip and
 the batch base, as the operation base; patch identity and the decision clause
 comparison start there, so changes delivered since are compared. A conflict with
 them stops the admission for `batch-continue`. Its ready evidence still covers only
-its tip and contribution; the batch gate and final check the integration. A member
+its tip and contribution; the batch gate and the batch validation check the integration. A member
 sharing no history with the batch base is refused.
 
 When another batch delivers first, run `maintenance workspace-sync --message-file <path>`
@@ -97,7 +99,8 @@ Publish only through explicit
 `batch-deliver <source-worktree> <target-worktree> <expected-base> <expected-batch-tip> --message-file <path>`.
 `source` and `target` are existing worktree directories. A branch name is not a
 path. `expected-base` and `expected-batch-tip` are full commits. A changed or
-missing versioned publication binding requires fresh final. Final checks all
+missing versioned publication binding requires fresh final. Delivery accepts the credential level the target requires, as
+[group validation](#group-validation-and-delivery-levels) describes. Final, or batch ready, checks all
 semantic review inputs once and fingerprints mutable local evidence and authority
 before and after validation. Delivery verifies the exact commit and those
 fingerprints without reconstructing the review or executing checks. Publication
@@ -181,6 +184,46 @@ Ordinary Git merges keep project hooks enabled. `commit-tree` publication runs
 the project `commit-msg` hook and fails closed if that hook rejects or changes
 the frozen message. Follow the project's commit convention; do not invent a
 release subject from the delivery stage.
+
+## Group validation and delivery levels
+
+Members that build one feature together need not each pass a complete member
+gate before integration. `batch-admit` admits an approved, committed and clean
+member without its own ready, records no ready evidence for it, runs the commit
+check on its commits and stops at a conflict for `batch-continue` as usual; an
+unapproved member is refused. Ready evidence of the tip, when it exists, is bound
+as before. `status` in the batch lists `batch.members` with `own_ready`,
+`batch.admitted_without_ready`, `batch.ready.current` and the target's required
+level in `batch.delivery`.
+
+Run `ready` in the batch worktree to validate the group once. It checks the exact
+batch tip with final's source, proposal, numbering, commitment and commit checks,
+selects the member-gate checks from the impact of the batch's combined change
+since its recorded base, generates the same delivery review and records a batch
+ready credential (`batch-ready-lifecycle-*.json`) with a publication binding. The
+credential binds that exact commit, base, configuration, toolchain and selection.
+Admitting another member, a combination repair or a synchronization makes a new
+tip, which needs a new batch ready or final.
+
+Each delivery target declares the credential it requires in `signetum.toml`:
+
+```toml
+[delivery]
+branch = "main"
+
+[[delivery.targets]]
+branch = "main"
+requires = "ready"   # or "final"
+```
+
+A target without an entry requires `final`. Delivery applies the stricter of the
+level declared at the expected base and at the delivered tip, so a lowering takes
+effect only after it has itself been delivered under the earlier policy; no command
+option lowers it. `batch-deliver` publishes only with a credential of at least the
+required level for the exact tip and base, made by the current engine, whose
+binding still holds; a final credential satisfies a `ready` target. The result's
+`validation.level` and `validation.required` name both. `final --deliver` and the
+merge queue keep running final.
 
 ## Merge queue
 
