@@ -3,6 +3,14 @@
 This file records user-visible Signetum releases. Earlier RepoSeal entries retain
 their original release history. Git and accepted change records retain reasoning.
 
+## Unreleased
+
+- `ready` in a batch worktree gives the member gate commands the batch's range
+  values: `{signetum.base}`, `{signetum.ratchet_baseline}` and
+  `{signetum.contribution_paths_file}` listing the paths the batch changed since
+  its base. In 0.14.0 they were empty, so a gate command that requires its
+  contribution paths failed in every batch ready.
+
 ## 0.14.0 - 2026-12-22
 
 - `batch-admit` and `batch-open` no longer require a member's own `ready`. A
