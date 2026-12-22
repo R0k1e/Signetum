@@ -76,9 +76,10 @@ def delivery(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     graph, inputs = lifecycle._runtime_validation(load_manifest(source / "signetum.toml"))
     identity = build_evidence_identity(graph, inputs, lifecycle.RepositoryValidationAdapter(source))
     evidence = {"valid": True, "identity": asdict(identity)}
-    (receipts / "final-test.json").write_text(
+    (receipts / "final-lifecycle-test.json").write_text(
         json.dumps(
             {
+                "kind": "final",
                 "source": tip,
                 "base": base,
                 "valid": True,
@@ -97,8 +98,8 @@ def delivery(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
             }
         )
     )
-    (receipts / "final-zzz.json").write_text(
-        json.dumps({"source": base, "base": base, "valid": True})
+    (receipts / "final-lifecycle-zzz.json").write_text(
+        json.dumps({"kind": "final", "source": base, "base": base, "valid": True})
     )
     monkeypatch.setattr(lifecycle, "_attested_base", lambda *args: base)
     monkeypatch.setattr(lifecycle, "_delivery_provenance", lambda *args: ([], []))
@@ -234,7 +235,7 @@ def test_delivery_refuses_missing_or_altered_source_journal_bindings_before_publ
     tmp_path, monkeypatch, damage
 ):
     source, target, _, base, tip = delivery(tmp_path, monkeypatch)
-    receipt = lifecycle._receipt_root(source) / "final-test.json"
+    receipt = lifecycle._receipt_root(source) / "final-lifecycle-test.json"
     document = json.loads(receipt.read_text())
     bindings = document["delivery_review"]["inputs"]
     if damage == "missing":
@@ -253,7 +254,7 @@ def test_delivery_refuses_missing_or_altered_source_journal_bindings_before_publ
 )
 def test_publication_requires_current_final_binding(tmp_path, monkeypatch, damage):
     source, target, _, base, tip = delivery(tmp_path, monkeypatch)
-    receipt = lifecycle._receipt_root(source) / "final-test.json"
+    receipt = lifecycle._receipt_root(source) / "final-lifecycle-test.json"
     document = json.loads(receipt.read_text())
     if damage == "absent":
         del document["publication_binding"]

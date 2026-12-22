@@ -3,6 +3,28 @@
 This file records user-visible Signetum releases. Earlier RepoSeal entries retain
 their original release history. Git and accepted change records retain reasoning.
 
+## Unreleased
+
+- `batch-admit` and `batch-open` no longer require a member's own `ready`. A
+  member is admitted when its change is approved, its tip is committed and clean,
+  its commits pass the commit check and it merges into the batch; a conflict
+  continues through `batch-continue` and an unapproved member is still refused.
+  Ready evidence is recorded when it exists. The merge queue still admits only
+  members whose tip passed `ready`.
+- `ready` in a batch worktree validates the batch's exact tip: it applies final's
+  source and review checks, runs the member-gate checks selected by the batch's
+  combined change and records a batch ready credential with a publication
+  binding. Admitting another member or any new commit makes it stale.
+- `signetum.toml` can declare `[[delivery.targets]]` with `branch` and
+  `requires = "ready"` or `"final"`. A target without an entry requires final.
+  Delivery applies the stricter of the levels declared at the expected base and
+  at the delivered tip and publishes only with a credential of at least that level
+  for the exact tip; its result names `validation.level` and
+  `validation.required`.
+- `status` in a batch lists the admitted members, which of them were admitted
+  without their own `ready`, whether the batch ready is current and the level
+  the delivery target requires.
+
 ## 0.13.0 - 2026-12-21
 
 - `ready` and `final` judge a commit that has no recorded hook verdict on the

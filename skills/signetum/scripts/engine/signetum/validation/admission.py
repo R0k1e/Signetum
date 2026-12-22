@@ -17,6 +17,10 @@ from signetum.validation.configuration import INTERNAL_TOOLS
 from signetum.validation.execution import ValidationInputs, require_original_success
 
 
+class MissingMemberEvidence(AdmissionError):
+    """No receipt proves the member's selected validation for the exact tip and inputs."""
+
+
 def _observed_member_values(receipt: EvidenceReceipt, expected: Mapping[str, str]) -> bool:
     """Every shard this member run executed saw the current member bases."""
 
@@ -116,6 +120,6 @@ def find_member_evidence(
         if needed <= proven:
             require_original_success(receipt.extensions.get("recovered_flake_defects", []))
             return path.name
-    raise AdmissionError(
+    raise MissingMemberEvidence(
         "member has no evidence proving its selected validation for the exact tip and inputs"
     )

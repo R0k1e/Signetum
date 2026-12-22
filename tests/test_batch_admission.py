@@ -427,6 +427,15 @@ def _member_and_batch(
     return member, batch, base
 
 
+def _assert_admitted_without_own_ready(batch: Path, member: Path) -> None:
+    """Evidence that does not prove the exact tip is not credited as the member's ready."""
+    admitted = lifecycle.admit(batch, (member,), messages=operation_messages(1))["admitted"]
+    assert isinstance(admitted, list)
+    assert admitted[0]["original"] == _git(member, "rev-parse", "HEAD")
+    assert admitted[0]["ready_evidence"] == ""
+    assert admitted[0]["own_ready"] is False
+
+
 def test_a_completed_final_gate_satisfies_member_admission(tmp_path: Path) -> None:
     member, batch, _ = _member_and_batch(tmp_path, approved=True)
     _evidence_receipt(
@@ -529,8 +538,7 @@ def test_reworded_member_requires_fresh_exact_tip_evidence(tmp_path: Path) -> No
     assert amended != original
     assert _git(member, "rev-parse", "HEAD^{tree}") == tree
 
-    with pytest.raises(lifecycle.AdmissionError, match="no evidence proving its selected"):
-        lifecycle.admit(batch, (member,), messages=operation_messages(1))
+    _assert_admitted_without_own_ready(batch, member)
 
 
 def test_evidence_proving_the_wrong_commands_is_not_admission(tmp_path: Path) -> None:
@@ -543,14 +551,12 @@ def test_evidence_proving_the_wrong_commands_is_not_admission(tmp_path: Path) ->
         commands=(("something", "else"),),
     )
 
-    with pytest.raises(lifecycle.AdmissionError, match="no evidence proving its selected"):
-        lifecycle.admit(batch, (member,), messages=operation_messages(1))
+    _assert_admitted_without_own_ready(batch, member)
 
 
 def test_requires_final_does_not_replace_member_evidence(tmp_path: Path) -> None:
     member, batch, _ = _member_and_batch(tmp_path, path="docs/note.md", approved=True)
-    with pytest.raises(lifecycle.AdmissionError, match="no evidence proving its selected"):
-        lifecycle.admit(batch, (member,), messages=operation_messages(1))
+    _assert_admitted_without_own_ready(batch, member)
 
 
 @pytest.mark.parametrize(
@@ -578,8 +584,7 @@ def test_admission_refuses_different_validation_inputs(tmp_path: Path, field: st
     }
     identity[field] = replacements[field]
     path.write_text(json.dumps(payload))
-    with pytest.raises(lifecycle.AdmissionError, match="no evidence proving its selected"):
-        lifecycle.admit(batch, (member,), messages=operation_messages(1))
+    _assert_admitted_without_own_ready(batch, member)
 
 
 def test_a_failing_gate_is_refused_as_one_json_result(
@@ -861,13 +866,15 @@ def test_final_cannot_validate_a_member_workspace(tmp_path):
         lifecycle.validate(member, "final")
 
 
-def test_ready_cannot_close_an_integration_batch_as_a_member(tmp_path):
+def test_ready_in_a_batch_judges_its_commits_as_final_does(tmp_path):
     _, batch, _ = _member_and_batch(tmp_path, approved=True)
     (batch / "fixup.txt").write_text("batch change")
     _git(batch, "add", ".")
     _git(batch, "commit", "-m", "integration change")
-    with pytest.raises(lifecycle.AdmissionError, match="requires a registered member"):
+    unattributed = _git(batch, "rev-parse", "HEAD")
+    with pytest.raises(OperationError, match=unattributed):
         lifecycle.validate(batch, "member")
+    assert list(lifecycle._receipt_root(batch).glob("batch-ready-*.json")) == []
 
 
 def test_ready_and_admission_refuse_an_implementation_without_a_change_package(tmp_path):
