@@ -1,0 +1,36 @@
+[change]
+schema_version = 2
+id = "release-0-14-1"
+
+[change.source]
+kind = "human_direction"
+summary = "Publish the authorized Signetum 0.14.1 patch release of the batch ready contribution paths fix, delivered to main as a8a36fc."
+
+[change.approval]
+actor = "R0k1e"
+recorded_at = 2026-12-22
+statement = "The owner authorized publishing Signetum 0.14.1 with only the batch ready contribution paths fix, including delivery and tagging."
+source = "coordinating session 2026-12-22: owner approved releasing batch-ready-contribution-paths as Signetum 0.14.1"
+
+[change.contract]
+version = 1
+approved_base = "a8a36fcb0178577b7ef98f582f6a3fdce2c106b1" # pragma: allowlist secret
+
+[[change.contract.requirements]]
+id = "IDENTITY-001"
+outcome = "The package, Skill and both lockfiles consistently identify 0.14.1."
+acceptance = ["The Skill and package versions agree, and locked environment and package build checks pass."]
+
+[[change.contract.requirements]]
+id = "NOTES-002"
+outcome = "The reviewed 0.14.1 changelog section describes the fix."
+acceptance = ["Release-note extraction finds exactly one nonempty 0.14.1 section."]
+
+[change.contract.autonomy]
+allowed = ["Update the version identities and release notes; validate and deliver the release and publish its tag."]
+requires_confirmation = ["Additional behavior, schema or dependency changes."]
+
+[[change.execution.steps]]
+id = "STEP-RELEASE"
+requirements = ["IDENTITY-001", "NOTES-002"]
+action = "Set the versions, freeze the reviewed notes, run ready and final, deliver, validate CI on the delivered source and publish its tag."
