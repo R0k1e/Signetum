@@ -535,9 +535,10 @@ def test_carried_evidence_is_refused_when_the_siblings_own_inputs_changed(
     before = git_output(batch, "rev-parse", "HEAD")
     tool.write_text("v2")
 
-    with pytest.raises(AdmissionError, match="no evidence"):
-        lifecycle.admit(batch, (sibling,), messages=operation_messages(1))
-    assert git_output(batch, "rev-parse", "HEAD") == before
+    # Its earlier evidence no longer proves its inputs, so it is admitted without own ready.
+    admitted: Any = lifecycle.admit(batch, (sibling,), messages=operation_messages(1))
+    assert admitted["admitted"][0]["ready_evidence"] == ""
+    assert git_output(batch, "rev-parse", "HEAD") != before
 
 
 def test_operations_name_the_supported_path_for_a_newer_batch_manifest(

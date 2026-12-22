@@ -562,9 +562,11 @@ def _require_kind(repository: Path, document: Mapping[str, object]) -> None:
     valid = {
         "member-sync": sync_kind is not None and attested == base,
         "batch-sync": sync_kind is None and previous == base and attested == source,
+        # Ready evidence is optional: a member may be admitted without its own ready,
+        # but a named receipt and its digest come together.
         "admission": sync_kind is None
         and isinstance(member, str)
-        and bool(document.get("ready_evidence_sha256"))
+        and bool(document.get("ready_evidence")) == bool(document.get("ready_evidence_sha256"))
         and bool(document.get("patch_id")),
         "publication": sync_kind is None and attested == base == before and isinstance(tree, str),
         "decision-mapping": sync_kind is None and attested == base and bool(mappings),

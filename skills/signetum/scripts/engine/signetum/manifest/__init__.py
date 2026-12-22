@@ -212,13 +212,43 @@ class ValidationCommands:
             )
 
 
+DELIVERY_LEVELS = ("ready", "final")
+"""Credential levels from weakest to strictest; a target without a declaration needs final."""
+
+
+@dataclass(frozen=True, kw_only=True)
+class DeliveryTarget:
+    """The weakest credential one delivery target accepts."""
+
+    branch: str
+    requires: str
+
+    def __post_init__(self) -> None:
+        if not self.branch.strip():
+            raise ManifestError("delivery.targets branch must be nonempty")
+        if self.requires not in DELIVERY_LEVELS:
+            raise ManifestError(
+                f"delivery.targets requires must be one of {', '.join(DELIVERY_LEVELS)}: "
+                f"{self.requires}"
+            )
+
+
 @dataclass(frozen=True, kw_only=True)
 class DeliveryBindings:
     branch: str
+    targets: tuple[DeliveryTarget, ...] = ()
 
     def __post_init__(self) -> None:
         if not self.branch.strip():
             raise ManifestError("delivery branch must be nonempty")
+        if len(self.targets) != len({target.branch for target in self.targets}):
+            raise ManifestError("delivery.targets must name each branch once")
+
+    def required_level(self, branch: str) -> str:
+        """The weakest credential ``branch`` accepts; final unless declared otherwise."""
+        return next(
+            (target.requires for target in self.targets if target.branch == branch), "final"
+        )
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -324,6 +354,9 @@ def load_bindings(path: str | Path) -> ManifestBindings:
 
 
 __all__ = [
+    "DELIVERY_LEVELS",
+    "DeliveryBindings",
+    "DeliveryTarget",
     "ImpactConfiguration",
     "ImpactRule",
     "ManifestBindings",

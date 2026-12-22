@@ -1,0 +1,150 @@
+[change]
+schema_version = 2
+id = "batch-ready-delivery"
+
+[change.source]
+kind = "human_direction"
+summary = "A large refactor of about 49 change members for one product branch spends hours because batch-admit admits a member only after that member's own ready passed, and every member ready is a complete member gate. Members that build one feature together should be integrated in groups and validated once per group. The owner decided that admission no longer requires member ready, that ready run in a batch validates the batch's exact tip with checks selected by the combined impact, and that the repository configuration states per delivery target whether a batch ready credential is enough or a final credential is required, with final as the default."
+
+[change.contract]
+version = 1
+approved_base = "9ba39a83999804bf0101b92382631aa14f09396b" # pragma: allowlist secret
+
+[[change.contract.requirements]]
+id = "ADMIT-001"
+outcome = "batch-open and batch-admit admit a member without passing ready evidence on its tip. They still require the member's approved change records and intact journal ancestry, a committed and clean workspace, the commit check of every own commit, a delivered base shared with the batch, a stacked member's admitted parent and distinct decision clause claims; a merge conflict stops for batch-continue as before. When ready evidence exists for the tip it is bound in the admission record as today; otherwise the record carries none and the admitted member is marked as admitted without its own ready. Final review and delivery accept such members. The merge queue keeps admitting only members whose tip passed ready."
+acceptance = [
+    "A member whose change record has no approval is refused by batch-admit and the batch tip is unchanged.",
+    "An approved, committed member that never ran ready is admitted; its admission names no ready evidence.",
+    "A member without ready whose admission conflicts stops at a conflict and batch-continue completes the admission after the resolution.",
+]
+
+[[change.contract.requirements]]
+id = "BREADY-002"
+outcome = "ready run in a batch worktree validates the batch's exact committed tip: it applies the source, proposal, numbering, commitment and commit checks final applies, selects the member-gate checks from the impact of the batch's combined change since its recorded base and records a batch ready credential with the same delivery review and publication binding final records. The credential binds the exact commit, base, configuration, toolchain and selection; admitting another member or any other new commit leaves it bound to the old tip, so it no longer counts."
+acceptance = [
+    "ready in a batch records a batch ready credential for the batch tip, and after another member is admitted that credential no longer satisfies delivery or status for the new tip.",
+]
+
+[[change.contract.requirements]]
+id = "DELIVER-003"
+outcome = "signetum.toml may declare [[delivery.targets]] entries with a branch and requires = \"ready\" or \"final\". A target without an entry requires final. Delivery reads the stricter of the level declared at the expected base and at the delivered tip, so a lowering takes effect only once it has itself been delivered under the earlier policy, and no command option lowers it for one delivery. batch-deliver and final --deliver publish only with a valid credential of at least the required level for the exact tip and base, produced by the current engine, whose publication binding still holds; a final credential satisfies a ready target."
+acceptance = [
+    "A target configured for ready, at the base and in the batch, delivers a batch whose tip has a batch ready credential and no final credential.",
+    "A target without configuration refuses the same delivery with a batch ready credential only, leaving the target unchanged, and names final as the required level.",
+]
+
+[[change.contract.requirements]]
+id = "STATUS-004"
+outcome = "status in a batch lists the admitted members, which of them were admitted without their own ready, whether a batch ready credential is current for the batch tip and the level the delivery target requires."
+acceptance = [
+    "status in a batch with a member admitted without ready names that member and reports the batch ready as not current until ready runs on the tip.",
+]
+
+[[change.contract.requirements]]
+id = "DOC-005"
+outcome = "SKILL.md, the work and validation, delivery and recovery and adoption references, the architecture entry and validation and delivery architecture, the configuration schema and the Unreleased changelog state the new admission order, batch ready and delivery levels."
+acceptance = ["Current instructions agree with the observed behavior; historical authorities remain unchanged."]
+
+[change.contract.autonomy]
+allowed = [
+    "Change admission and the batch path of ready in the lifecycle owner, the admission relation in the operation record owner, delivery credential selection, the delivery bindings of the configuration and status; adjust affected tests and add real-Git tests with throwaway repositories.",
+    "Amend the admission and publication clauses and add the batch ready and delivery level clauses through this change's decision, and reconcile the architecture, Skill, references, schema and changelog.",
+    "Run focused tests, the repository's static checks and ready in this member.",
+]
+requires_confirmation = [
+    "Letting the merge queue admit members without ready or deliver on a batch ready credential.",
+    "Releasing, tagging or pushing.",
+]
+
+[[change.contract.decisions]]
+id = "batch-ready-delivery/group-validation"
+change_id = "batch-ready-delivery"
+authority = "changes/batch-ready-delivery/change.toml#decisions/batch-ready-delivery/group-validation"
+parents = ["admit-earlier-delivery-bases/admit-without-sync", "publish-the-validated-batch/publication-boundary"]
+reason = "Member ready was the price of admission, so a feature built by many members paid one complete member gate per member before any of them could be integrated, although final validated the integrated tree again. Admission's own guarantees do not depend on ready: approval, journal ancestry, the commit check, clause claims and stacking are judged at admission from the committed source, and the batch gate and final judge the integration. Validating once per group in the batch keeps the selection derived from the combined change and binds the result to the exact tip, so a later admission or commit cannot reuse it. Whether a batch ready result is enough to publish is a property of the target, not of one delivery: the repository declares it, final is the default and the stricter of the base and tip declarations applies, so an Agent cannot lower it by editing the batch it delivers. Alternative: a ready-optional flag on batch-admit; rejected because every member would still need the flag and the guarantee would depend on each caller. Alternative: let delivery accept ready by a command option; rejected because it would let one delivery lower the policy. Reopen if a target needs a level between the selected member gate and the complete final gate."
+
+[[change.contract.decisions.clauses]]
+id = "batch-ready-delivery/admit-without-ready"
+change_id = "batch-ready-delivery"
+action = "amend"
+expected = [{ id = "ADMIT-BASE-001", version = 1 }]
+authority = "changes/batch-ready-delivery/change.toml#decisions/batch-ready-delivery/group-validation"
+reason = "Admission no longer requires the member's own ready."
+
+[[change.contract.decisions.clauses.updates]]
+id = "ADMIT-BASE-001"
+version = 2
+topic = "skill-first-development"
+scope = ["Batch admission and continuation"]
+statement = "Admission accepts an approved, committed and clean member whose own commits pass the commit check, with or without passing ready evidence on its current tip, when the merge base of that tip and the batch base, the member's delivered base, is the batch base or an earlier delivery tip; the member needs no synchronization or new ready. Ready evidence of the tip, when it exists, is bound in the admission record; a record without it marks the member as admitted without its own ready. The admission record's operation base is that delivered base and its attested base is the batch base; a written record requires the operation base to be an ancestor of the attested base, and the attested base an ancestor of the batch tip before the merge. The patch identity and the decision clause comparison start at the delivered base. Conflicts stop for batch-continue. A member sharing no history with the batch base is refused; every other admission refusal is unchanged."
+rationale = "Admission judges approval, ancestry, commits, claims and stacking itself, and the batch gate, batch ready and final judge the integration, so the member's own complete gate adds cost without a guarantee admission needs."
+
+[[change.contract.decisions.clauses]]
+id = "batch-ready-delivery/add-batch-ready"
+change_id = "batch-ready-delivery"
+action = "add"
+expected = [{ id = "BATCH-READY-001", version = 0 }]
+authority = "changes/batch-ready-delivery/change.toml#decisions/batch-ready-delivery/group-validation"
+reason = "A group of admitted members is validated once in its batch."
+
+[[change.contract.decisions.clauses.updates]]
+id = "BATCH-READY-001"
+version = 1
+topic = "skill-first-development"
+scope = ["Batch admission and continuation", "Final validation"]
+statement = "ready in a batch worktree validates the exact committed batch tip: it applies the review and source checks final applies, executes the member-gate checks selected by the impact of the batch's change since its recorded base and records a batch ready credential with a delivery review and publication binding. The credential binds the exact commit, base, configuration, toolchain and selection; any later admission or commit makes it stale for the new tip."
+rationale = "One selected validation of the integrated group replaces one complete gate per member, and exact binding keeps it from covering source it did not check."
+
+[[change.contract.decisions.clauses]]
+id = "batch-ready-delivery/add-delivery-level"
+change_id = "batch-ready-delivery"
+action = "add"
+expected = [{ id = "DELIVERY-LEVEL-001", version = 0 }]
+authority = "changes/batch-ready-delivery/change.toml#decisions/batch-ready-delivery/group-validation"
+reason = "Each delivery target declares the credential it requires."
+
+[[change.contract.decisions.clauses.updates]]
+id = "DELIVERY-LEVEL-001"
+version = 1
+topic = "skill-first-development"
+scope = ["Publication and recovery"]
+statement = "signetum.toml declares per delivery target, in [[delivery.targets]] with branch and requires, whether a batch ready credential is enough (ready) or a final credential is required (final); a target without an entry requires final. Delivery applies the stricter of the levels declared at the expected base and at the delivered tip, offers no option that lowers it and publishes only with a credential of at least that level for the exact tip and base from the current engine whose publication binding holds."
+rationale = "The level is a target property; reading the stricter of base and tip keeps an Agent from lowering it in the delivery it makes."
+
+[[change.contract.decisions.clauses]]
+id = "batch-ready-delivery/qualified-credential"
+change_id = "batch-ready-delivery"
+action = "amend"
+expected = [{ id = "QUALIFIED-PUBLICATION-001", version = 1 }]
+authority = "changes/batch-ready-delivery/change.toml#decisions/batch-ready-delivery/group-validation"
+reason = "A batch ready credential can carry the publication binding for a ready target."
+
+[[change.contract.decisions.clauses.updates]]
+id = "QUALIFIED-PUBLICATION-001"
+version = 2
+topic = "skill-first-development"
+scope = ["Final qualification", "Publication and recovery", "Workspace cleanup"]
+statement = "Final fully validates source and review inputs and emits a versioned publication binding; batch ready emits the same binding after its selected validation. Delivery verifies the binding of a credential of the target's required level, the frozen source, mutable local bindings, authorization and expected remote base without reconstructing source history or executing checks. Explicit final --deliver uses the same delivery owner after success. Publication succeeds independently of later maintenance cleanup; no cleanup worker or queue is required."
+rationale = "Delivery stays a verification of one exact binding whichever validation level produced it."
+
+[[change.execution.steps]]
+id = "STEP-001"
+requirements = ["ADMIT-001"]
+action = "Make ready evidence optional in admission and in the admission record relation, judge the member's commits at admission, let final review and publication accept members without evidence, and replace the tests that expected a refusal without evidence."
+
+[[change.execution.steps]]
+id = "STEP-002"
+requirements = ["BREADY-002", "DELIVER-003"]
+action = "Route ready in a batch to a batch validation with the combined selection and final's review and binding, add delivery targets to the configuration and schema, and select the delivery credential by the stricter target level."
+
+[[change.execution.steps]]
+id = "STEP-003"
+requirements = ["STATUS-004", "DOC-005"]
+action = "Report admitted members without ready, batch ready currency and the target level in status; reconcile SKILL.md, the references, the architecture and the changelog, then run the static checks and ready."
+
+[change.approval]
+actor = "R0k1e"
+recorded_at = 2026-12-22
+statement = "The owner approved admitting members without their own ready, validating a batch with ready once per group and declaring per delivery target whether batch ready or final is required, with final as the default."
+source = "coordinating session 2026-12-22: owner approved batch-level ready and per-target delivery levels"

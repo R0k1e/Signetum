@@ -72,7 +72,13 @@ new single-parent commits must leave a valid record once an approved version exi
 in history. Ready and final run the same check on every own commit, list those the
 hook had not judged as `judged_commits`, list those whose workspace registration is
 missing as `commits_without_workspace` and refuse a violation. Never hand back a member or call it done without a passing
-`ready` on its current tip. `ready --explain` shows its selection without checks.
+`ready` on its current tip, unless it is integrated with a group: admission needs an
+approved, committed and clean member, not its own ready, so members that build one
+feature together are admitted as a group and validated once by `ready` run in the
+batch worktree. That batch ready checks the exact batch tip with checks selected by
+the combined impact; any later admission or commit makes it stale. `status` lists
+members admitted without their own ready and whether the batch ready is current.
+`ready --explain` shows its selection without checks.
 Follow [work and validation](references/worktree-validation.md) during development
 and parallel coordination; use [delivery and recovery](references/delivery-recovery.md)
 for integration, review, explicit delivery and cleanup. The coordinating Agent owns
@@ -166,7 +172,12 @@ Read [optional validation optimization](references/validation-optimization.md)
 only for requested selection, scheduling or CI partition work.
 
 Report the furthest evidenced state: ready, integrated or delivered. Final performs
-complete semantic review and emits a versioned publication binding. Delivery only
+complete semantic review and emits a versioned publication binding; batch ready emits
+the same binding after its selected checks. `signetum.toml` declares per delivery target,
+in `[[delivery.targets]]` with `branch` and `requires = "ready" | "final"`, which
+credential delivery needs; a target without an entry needs final. Delivery applies the
+stricter of the levels declared at the expected base and at the delivered tip; never
+lower it for one delivery. Delivery only
 verifies that binding, exact source, local evidence and authority, and the expected
 remote base; it never reparses historical journals or runs checks. Old final
 receipts without that binding require a fresh final. Show the generated final

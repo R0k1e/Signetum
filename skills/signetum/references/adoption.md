@@ -103,7 +103,10 @@ Both use the same adoption flow:
    The delivery branch is the one branch `batch-deliver` advances. Workspace and
    batch operations read it from `[delivery] branch`, and `ready` and `final`
    check against the bases taken from it, so every operation agrees on one base.
-   Changing it is one edit to that binding. The optional
+   Changing it is one edit to that binding. Delivery to it requires a final
+   credential unless `[[delivery.targets]]` declares `branch` with
+   `requires = "ready"`, which accepts a batch ready credential; declare that only
+   on the owner's decision. The optional
    [validation speed](#validation-speed) settings below belong in the same request
    when the project uses them.
 3. `adopt preview --repository . --request <request.json> --output <plan.json>`

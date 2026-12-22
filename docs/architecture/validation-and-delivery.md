@@ -155,8 +155,8 @@ selects a staged conflict resolution from a temporary detached checkout of its m
 | Operation | Responsibility |
 | --- | --- |
 | `workspace-open branch base` | Record an immutable exact base and role before preparation; retries cannot change them. A base naming another open member's branch records that parent and its tip. On a base whose manifest this engine cannot load, it opens with preparation `unavailable` and the cause, for the member that migrates it. |
-| `ready [--explain]` | Qualify approved implemented changes by checking a temporary detached checkout of the clean exact member commit. Selection and inheritance are resolved first; the checkout is prepared only when a shard will execute, and the result's `preparation` says which. Ignored files absent from that commit are absent from the check. The editing worktree stays. The result names each carried approval. This is the development loop; `--explain` only shows the selection. |
-| `batch-open --actor owner --source approval [--name slug] --member path ... --message-file path ...` | Capture owner authorization and fresh delivery base, then admit only named ready members. One message file is required for each member, in the same order. Only batch synchronization later advances that base. |
+| `ready [--explain]` | In a batch worktree, validate the exact batch tip as described under group validation below. In a member, qualify approved implemented changes by checking a temporary detached checkout of the clean exact member commit. Selection and inheritance are resolved first; the checkout is prepared only when a shard will execute, and the result's `preparation` says which. Ignored files absent from that commit are absent from the check. The editing worktree stays. The result names each carried approval. This is the development loop; `--explain` only shows the selection. |
+| `batch-open --actor owner --source approval [--name slug] --member path ... --message-file path ...` | Capture owner authorization and fresh delivery base, then admit only named approved members, with or without their own ready. One message file is required for each member, in the same order. Only batch synchronization later advances that base. |
 | `batch-admit --batch path --member path ... --message-file path ...` | Merge captured qualified tips, prepare and run the batch gate covering the admitted selection. One message file is required for each member. |
 | `batch-continue --batch path [--message-file path]` | Check resolved conflict state and its selection before completing its merge, then admit the members a conflicted admission left pending. The message was frozen when the operation started; a supplied file must match it. A failed gate leaves the merge continuable and the batch base unadvanced; admission refuses while the batch tip is a synchronization whose merged base the record has not reached. |
 | `final [--deliver --target path --actor owner --source authorization --message-file path]` | Reconcile and validate a frozen batch; emit source-bound receipt, review and versioned publication binding. Explicit delivery options publish through the same delivery owner only after success and require the publication message file. |
@@ -178,7 +178,11 @@ invalid even if later code follows it; history is never rewritten. Competing ret
 no fallback. Previously delivered intent remains protected; new intent needs its
 own change. Ordinary execution refinements cannot reduce approved outcomes.
 
-Named admission binds exact member receipt bytes, input identities and provenance.
+Named admission binds exact member receipt bytes when the member's ready evidence
+exists, input identities and provenance. Ready is optional: an approved, committed
+and clean member whose own commits pass the commit check is admitted without it,
+and its admission record names no receipt. Final review and publication skip the
+missing receipt; the batch validation covers that member's source.
 A member need not contain the batch base: its delivered base, the merge base of its
 tip and the batch base, may be an earlier delivery tip on which its ready passed, so
 it needs no synchronization or new ready. The admission record keeps the batch base
@@ -399,8 +403,8 @@ Batch-open captures `engine = {version, implementation, source}` in its schema-2
 workspace record. Updated installed Skill engines can continue installed Skill
 batches. A self-hosted batch runs its repository engine from the batch worktree,
 including initial admission. Foreign checkout engines cannot open or operate a
-batch. Batch lifecycle results report the executing engine. Delivery requires final
-evidence from the current runtime identity.
+batch. Batch lifecycle results report the executing engine. Delivery requires a final or
+batch ready credential from the current runtime identity.
 Legacy records without an engine and member records remain unpinned. A void
 validation names each changed input and its before/after identities.
 
@@ -435,6 +439,30 @@ actor and authorization source and records that authority in the final binding.
 Human
 acceptance is a separate state. Final never allocates decision numbers or rewrites authority paths; stable
 accepted filenames remain stable.
+
+### Group validation and delivery levels
+
+`ready` in a batch worktree validates the exact committed batch tip under the
+batch lock. It applies final's source admission, proposal, numbering, delivered
+commitment and commit checks and generates final's delivery review, then executes
+the member gate selected by the impact of every path the batch changes since its
+recorded base, with world shards deferred and no test inheritance. It writes a
+`batch-ready-lifecycle-*.json` credential carrying that review and publication
+binding version 1. The credential's evidence identity binds the commit, base,
+configuration, lockfiles, toolchain and selection; it covers no later tip, so any
+admission, repair or synchronization needs a new batch ready or final.
+
+`[[delivery.targets]]` in `signetum.toml` maps a delivery branch to `requires =
+"ready"` or `"final"`; a branch without an entry requires final. Delivery reads the
+level from the committed configuration at the expected base and at the delivered
+tip and applies the stricter, so a lowering only governs deliveries after its own.
+No option lowers it. Delivery then takes the newest valid credential of an accepted
+kind for the exact tip and base produced by the current engine and verifies its
+publication binding exactly as for final; a final credential satisfies a `ready`
+target. `status` in a batch reports the admitted members with `own_ready`, the
+members admitted without their own ready, whether a batch ready credential is
+current for the tip and the target's required level. The merge queue still admits
+only members with ready evidence and delivers through `final --deliver`.
 
 A historical records-only batch with no admitted members may still complete its
 review, but has no publication provenance. Final reports publication unavailable

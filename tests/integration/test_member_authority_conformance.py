@@ -84,9 +84,11 @@ def test_ready_requires_own_approved_change_before_checks(authority, stage):
         commit(member, "declare approval package")
     if stage not in {"plan-only", "before-approval"}:
         implementation(member)
-    if stage in {"implemented", "custom-root"}:
+    if stage in {"implemented", "custom-root", "wrong-role"}:
         result = runtime.validate(member, "member")
         assert result["status"] == "ready"
+        # ready in a batch workspace validates the batch tip, not a member.
+        assert result["kind"] == ("batch-ready" if stage == "wrong-role" else "member")
         assert marker.exists()
         assert Path(result["receipt"]).is_file()
     else:

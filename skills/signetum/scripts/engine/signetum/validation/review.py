@@ -47,7 +47,10 @@ def member_recovery_review(
     result: list[dict[str, JsonValue]] = []
     for member in members:
         name = member["ready_evidence"]
-        if not name or Path(name).name != name:
+        if not name:
+            # Admitted without its own ready: no member receipt to review.
+            continue
+        if Path(name).name != name:
             raise AdmissionError("admitted member evidence has an invalid receipt path")
         path = receipt_root / name
         try:
