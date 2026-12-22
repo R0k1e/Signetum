@@ -1,5 +1,7 @@
 """Admission without member ready, batch ready and per-target delivery levels."""
 
+import json
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -199,3 +201,41 @@ def test_a_default_target_refuses_delivery_without_a_final_credential(repository
     assert lifecycle.validate(batch, "final")["source"] == tip
     delivered: Any = lifecycle.batch_deliver(batch, root, base, tip, message=operation_message())
     assert delivered["validation"]["level"] == "final"
+
+
+def test_batch_ready_hands_gate_commands_the_batch_contribution(repository, tmp_path):
+    root, _ = repository
+    seen = tmp_path / "contributions.jsonl"
+    # Like an adopter's phase runner: refuse an empty contribution and record what it got.
+    probe = [
+        sys.executable,
+        "-c",
+        "import json, sys\n"
+        "argument, record = sys.argv[1], sys.argv[2]\n"
+        "paths = json.load(open(argument))['paths'] if argument else []\n"
+        "open(record, 'a').write(json.dumps(paths) + '\\n')\n"
+        "sys.exit(0 if paths else 2)\n",
+        "{signetum.contribution_paths_file}",
+        str(seen),
+    ]
+    manifest = root / "signetum.toml"
+    manifest.write_text(
+        manifest.read_text().replace(
+            'name = "test:check"\ncommand = ["true"]',
+            'name = "test:check"\ncommand = ' + json.dumps(probe),
+        )
+    )
+    git_output(root, "commit", "-am", "require contribution paths")
+    git_output(root, "push", "origin", "main")
+    batch = open_batch(
+        root,
+        approved_member(root, "first", "first.txt"),
+        approved_member(root, "second", "second.txt"),
+    )
+
+    ready = lifecycle.validate(batch, "member")
+
+    assert ready["kind"] == "batch-ready"
+    contributed = json.loads(seen.read_text().splitlines()[-1])
+    assert {"first.txt", "second.txt"} <= set(contributed)
+    assert not {"seed.txt", "signetum.toml"} & set(contributed)

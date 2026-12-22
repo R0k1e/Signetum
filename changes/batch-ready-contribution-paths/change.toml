@@ -1,0 +1,35 @@
+[change]
+schema_version = 2
+id = "batch-ready-contribution-paths"
+
+[change.source]
+kind = "human_direction"
+summary = "In 0.14.0, ready in a batch worktree gave the repository's member gate commands an empty {signetum.contribution_paths_file} and empty range values, because the batch validation ran its member gate without a member base. Perdura's gate phases require the contribution paths and all exited 2 in a batch of 19 members admitted without their own ready. The owner asked for a fix as a new change, with 0.14.1 to be decided separately."
+
+[change.contract]
+version = 1
+approved_base = "9da3e376717254b5288ead90e6d8d2a864da3234" # pragma: allowlist secret
+
+[[change.contract.requirements]]
+id = "PATHS-001"
+outcome = "ready in a batch worktree gives the member gate commands the same range values a member gate receives, computed from the batch's recorded base to its tip: {signetum.base}, {signetum.ratchet_baseline} and {signetum.contribution_paths_file} listing the paths the batch changed since its base. The batch ready receipt records these values."
+acceptance = [
+    "An adopter whose member gate command refuses an empty contribution path list passes ready in a batch whose members were admitted without their own ready, and the command receives the paths the batch changed since its base.",
+]
+
+[change.contract.autonomy]
+allowed = [
+    "Pass the batch base as the range base of the batch validation in the lifecycle validation owner, add a real-Git test and an Unreleased changelog entry, and run ready.",
+]
+requires_confirmation = ["Releasing, tagging, pushing or updating installed copies."]
+
+[[change.execution.steps]]
+id = "STEP-001"
+requirements = ["PATHS-001"]
+action = "Add a failing test with a gate command that requires contribution paths, give the batch validation the batch base as its range base, and run ready."
+
+[change.approval]
+actor = "R0k1e"
+recorded_at = 2026-12-22
+statement = "The owner's coordinator directed fixing the empty contribution paths of batch ready as a new change, without release."
+source = "coordinating session 2026-12-22: fix batch ready contribution paths reported on the Perdura batch"
