@@ -3,7 +3,7 @@
 This file records user-visible Signetum releases. Earlier RepoSeal entries retain
 their original release history. Git and accepted change records retain reasoning.
 
-## Unreleased
+## 0.14.0 - 2026-12-22
 
 - `batch-admit` and `batch-open` no longer require a member's own `ready`. A
   member is admitted when its change is approved, its tip is committed and clean,
