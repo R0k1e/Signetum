@@ -267,7 +267,10 @@ def validate_workspace(
         schema_digest=manifest.signetum.evidence_schema_digest,
         waivers=waivers,
     )
-    adapter = adapter_factory(execution, member_base=base)
+    # Batch ready runs the member gate over the batch's change since its recorded base,
+    # so its commands receive the same range values a member gate does.
+    range_base = evidence_base if kind == "batch-ready" else base
+    adapter = adapter_factory(execution, member_base=range_base)
 
     def inheritance() -> InheritedEvidence | None:
         if kind != "member" or not any(shard.inherit for shard in graph.shards):
