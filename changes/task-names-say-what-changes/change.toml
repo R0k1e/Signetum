@@ -1,0 +1,36 @@
+[change]
+schema_version = 2
+id = "task-names-say-what-changes"
+
+[change.source]
+kind = "human_direction"
+summary = "The task branch naming rule excludes only opaque identifiers, so plan or version labels and generic words still pass as names. The owner approved stating that a name says what changes and shipping it as patch release 0.14.3."
+
+[change.contract]
+version = 1
+approved_base = "6dc1a826f559bcdbd877d92d8f743fd434ec1c30" # pragma: allowlist secret
+
+[[change.contract.requirements]]
+id = "NAME-001"
+outcome = "The work and validation reference states that a task branch name says what changes and is never an opaque identifier, a plan or version label, or a generic word such as fixes, misc or cleanup."
+acceptance = [
+    "The rule is one sentence in the reference that already owns it, and no other source states a differing branch naming rule.",
+    "Repository link and static checks pass.",
+]
+
+[change.contract.autonomy]
+allowed = [
+    "Reword the naming sentence, add the changelog entry, run ready and final and deliver.",
+]
+requires_confirmation = ["Additional behavior, schema or dependency changes."]
+
+[[change.execution.steps]]
+id = "STEP-001"
+requirements = ["NAME-001"]
+action = "Extend the naming sentence in the work and validation reference and add the changelog entry."
+
+[change.approval]
+actor = "R0k1e"
+recorded_at = 2026-12-24
+statement = "The owner approved strengthening the task branch naming rule and shipping it as patch release 0.14.3."
+source = "coordinating session 2026-12-24: name what changes in task branches and release Signetum 0.14.3"

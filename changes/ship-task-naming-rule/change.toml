@@ -1,0 +1,36 @@
+[change]
+schema_version = 2
+id = "ship-task-naming-rule"
+
+[change.source]
+kind = "human_direction"
+summary = "Publish the authorized Signetum 0.14.3 patch release of the task branch naming rule, change task-names-say-what-changes."
+
+[change.contract]
+version = 1
+approved_base = "e313c3f1df07a8a7d50b70eb6ecf15e7eae5ecd4" # pragma: allowlist secret
+
+[[change.contract.requirements]]
+id = "IDENTITY-001"
+outcome = "The package, Skill and both lockfiles consistently identify 0.14.3."
+acceptance = ["The Skill and package versions agree, and locked environment and package build checks pass."]
+
+[[change.contract.requirements]]
+id = "NOTES-002"
+outcome = "The reviewed 0.14.3 changelog section describes the change."
+acceptance = ["Release-note extraction finds exactly one nonempty 0.14.3 section."]
+
+[change.contract.autonomy]
+allowed = ["Update the version identities and release notes; validate and deliver the release, publish its tag and update the installed copies."]
+requires_confirmation = ["Additional behavior, schema or dependency changes."]
+
+[[change.execution.steps]]
+id = "STEP-RELEASE"
+requirements = ["IDENTITY-001", "NOTES-002"]
+action = "Set the versions, freeze the reviewed notes, run ready and final, deliver, validate CI on the delivered source, publish its tag and update the installed copies."
+
+[change.approval]
+actor = "R0k1e"
+recorded_at = 2026-12-24
+statement = "The owner authorized publishing Signetum 0.14.3 with the task branch naming rule, including delivery and tagging."
+source = "coordinating session 2026-12-24: name what changes in task branches and release Signetum 0.14.3"

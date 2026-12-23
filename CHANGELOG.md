@@ -3,6 +3,12 @@
 This file records user-visible Signetum releases. Earlier RepoSeal entries retain
 their original release history. Git and accepted change records retain reasoning.
 
+## 0.14.3 - 2026-12-24
+
+- The work and validation reference now asks for a task branch that names what
+  changes: no opaque identifier, plan or version label, or generic word such as
+  `fixes`, `misc` or `cleanup`.
+
 ## 0.14.2 - 2026-12-23
 
 - The commit-check shim of a repository that runs its own engine no longer keeps
