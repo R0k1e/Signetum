@@ -3,7 +3,7 @@
 This file records user-visible Signetum releases. Earlier RepoSeal entries retain
 their original release history. Git and accepted change records retain reasoning.
 
-## Unreleased
+## 0.14.2 - 2026-12-23
 
 - The commit-check shim of a repository that runs its own engine no longer keeps
   the path of the worktree prepared last. A hook runs the engine of its own
