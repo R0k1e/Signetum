@@ -204,37 +204,44 @@ def _record_verdict(repository: Path, commit: str) -> None:
 def hook_script(engine: str, *, launcher: bool = False, local: str | None = None) -> str:
     """A stable entry touches the probe before filtering branch transactions.
 
-    ``local`` is the engine path relative to a worktree root. Git runs the hook
-    from the root of the worktree that updates the reference, so each worktree
-    uses its own engine and removing another worktree cannot strand the hook.
-    A worktree that is still being created has no engine yet; the main worktree,
-    found beside the common directory that holds this shim, is tried next.
+    ``local`` is the engine path relative to the worktree of this repository that
+    holds it. The shim is shared by every worktree, so it then names no worktree:
+    it runs the engine of the worktree Git runs the hook in, else the main
+    checkout's, which covers a worktree still being created. An engine outside
+    the repository keeps its absolute path. No engine refuses the update.
     """
-    if launcher:
-        resolve = f"engine={shlex.quote(engine)}"
-        command = '"$engine" maintenance commit-check'
+    if local is None:
+        resolve = f"engine={shlex.quote(engine)}\n"
+        resolve += '[ -x "$engine" ] || engine=\n'
     else:
-        resolve = ""
-        candidates = [shlex.quote(engine)]
-        if local:
-            resolve = (
-                'common=$(dirname "$(dirname "$(dirname "$0")")")\n'
-                'case "$common" in\n'
-                '    .git | */.git) main=$(dirname "$common") ;;\n'
-                "    *) main=$PWD ;;\n"
-                "esac\n"
-            )
-            relative = shlex.quote(local)
-            candidates = [f'"$PWD"/{relative}', f'"$main"/{relative}', *candidates]
-        resolve += "engine=\nfor candidate in " + " ".join(candidates) + "; do\n"
-        resolve += '    if [ -x "$candidate" ]; then engine=$candidate; break; fi\ndone\n'
-        resolve += 'if [ -z "$engine" ]; then\n'
-        resolve += (
-            "    echo 'Signetum commit check engine is missing; "
-            "run maintenance worktree-prepare in this worktree' >&2\n"
+        relative = shlex.quote(local)
+        resolve = (
+            "top=$(git rev-parse --show-toplevel 2>/dev/null) || top=\n"
+            'common=$(CDPATH= cd -- "$(git rev-parse --git-common-dir)" && pwd -P)\n'
+            'case "$common" in\n'
+            "    */.git) main=${common%/.git} ;;\n"
+            "    *) main= ;;\n"
+            "esac\n"
+            "engine=\n"
+            'for root in "$top" "$main"; do\n'
+            f'    if [ -n "$root" ] && [ -x "$root"/{relative} ]; then\n'
+            f'        engine=$root/{relative}\n'
+            "        break\n"
+            "    fi\n"
+            "done\n"
         )
-        resolve += "    exit 1\nfi"
-        command = '"$engine" -I -B -m signetum.maintenance commit-check'
+    resolve += (
+        'if [ -z "$engine" ]; then\n'
+        "    echo 'Signetum commit check engine is missing; "
+        "run maintenance worktree-prepare in this worktree' >&2\n"
+        "    exit 1\n"
+        "fi"
+    )
+    command = (
+        '"$engine" maintenance commit-check'
+        if launcher
+        else '"$engine" -I -B -m signetum.maintenance commit-check'
+    )
     script = f"""#!/bin/sh
 {MARK}
 [ "$1" = prepared ] || exit 0
@@ -292,13 +299,20 @@ def _shim_status(repository: Path) -> dict[str, str]:
     return found
 
 
-def _worktree_engine(worktree: Path, engine: str) -> str | None:
-    """The engine path relative to the worktree that runs it, when it lives there."""
-    root = Path(git_output(worktree, "rev-parse", "--show-toplevel")).absolute()
-    try:
-        return Path(engine).absolute().relative_to(root).as_posix()
-    except ValueError:
-        return None
+def _worktree_engine(repository: Path, engine: str) -> str | None:
+    """The engine path relative to the worktree of ``repository`` that holds it."""
+    listed = git_output(repository, "worktree", "list", "--porcelain")
+    roots = {
+        Path(line.removeprefix("worktree ")).resolve()
+        for line in listed.splitlines()
+        if line.startswith("worktree ")
+    }
+    path = Path(engine).absolute()
+    # The nearest one: linked worktrees may live inside the main checkout.
+    for parent in path.parents:
+        if parent.resolve() in roots:
+            return path.relative_to(parent).as_posix()
+    return None
 
 
 def _inside_worktree(directory: Path) -> bool:
@@ -392,7 +406,7 @@ def install_commit_check(worktree: Path) -> dict[str, object]:
     engine = (
         str(Path(os.environ["SIGNETUM_SKILL"]) / "scripts/signetum") if launcher else sys.executable
     )
-    local = None if launcher else _worktree_engine(worktree, engine)
+    local = _worktree_engine(worktree, engine)
     shim.parent.mkdir(parents=True, exist_ok=True)
     with (shim.parent / "install.lock").open("a+b") as lock:
         # Installed copies share this shim; an older one must not undo a newer one.
