@@ -344,11 +344,13 @@ legacy authority. Records-only commits are attributed to the records they touch.
 verify the commit check. The machine-local shim at
 `$(git rev-parse --git-common-dir)/signetum/hooks/reference-transaction` calls the
 installed Skill launcher for Skill engines, so cache replacement during update
-does not strand a hook on a removed interpreter. A repository engine inside a
-worktree runs at the same relative path in the worktree updating the reference,
-then in the main worktree, which covers a worktree still being created, then the
-installing interpreter; with none, the update is refused and names
-`maintenance worktree-prepare`. `maintenance commit-check` reads the reference transaction on stdin.
+does not strand a hook on a removed interpreter. An engine inside a worktree of
+the repository, whichever worktree it prepares, is never written as an absolute
+path: the shim runs the engine at the same relative path in the worktree Git
+runs the hook in, then in the main checkout, which covers a worktree still being
+created. An engine outside the repository is called at its absolute path. With
+no engine the update is refused and names `maintenance worktree-prepare`.
+`maintenance commit-check` reads the reference transaction on stdin.
 The effective hooks directory honours `core.hooksPath`; Signetum preserves a
 foreign hook and never writes into tracked source. A project-owned
 `reference-transaction` chains the shim with this committable contract:
