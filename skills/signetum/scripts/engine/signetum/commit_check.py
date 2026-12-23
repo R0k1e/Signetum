@@ -225,7 +225,7 @@ def hook_script(engine: str, *, launcher: bool = False, local: str | None = None
             "engine=\n"
             'for root in "$top" "$main"; do\n'
             f'    if [ -n "$root" ] && [ -x "$root"/{relative} ]; then\n'
-            f'        engine=$root/{relative}\n'
+            f"        engine=$root/{relative}\n"
             "        break\n"
             "    fi\n"
             "done\n"
