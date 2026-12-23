@@ -3,6 +3,15 @@
 This file records user-visible Signetum releases. Earlier RepoSeal entries retain
 their original release history. Git and accepted change records retain reasoning.
 
+## Unreleased
+
+- The commit-check shim of a repository that runs its own engine no longer keeps
+  the path of the worktree prepared last. A hook runs the engine of its own
+  worktree, else the main checkout's, so removing one worktree no longer refuses
+  branch updates in the others or runs another worktree's engine version. With
+  no engine the update is refused and names `maintenance worktree-prepare`.
+  Run `maintenance worktree-prepare` once to replace a shim already written.
+
 ## 0.14.1 - 2026-12-22
 
 - `ready` in a batch worktree gives the member gate commands the batch's range

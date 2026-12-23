@@ -1,0 +1,44 @@
+[change]
+schema_version = 2
+id = "hook-engine-resolution"
+
+[change.source]
+kind = "human_direction"
+summary = "The commit-check shim of a repository-engine installation keeps the absolute interpreter of the worktree prepared last whenever the preparing engine lives in another worktree than the prepared one, because the engine path is made relative to the prepared worktree only. Removing that worktree then refuses every branch update in the other worktrees, and until then their hooks can run another worktree's engine version. The owner approved fixing this and shipping it as patch release 0.14.2."
+
+[change.contract]
+version = 1
+approved_base = "e8ebb3116f48b6ecf0a65296849efee970c5eb43" # pragma: allowlist secret
+
+[[change.contract.requirements]]
+id = "HOOK-001"
+outcome = "When the engine that writes the commit-check shim lives in a worktree of the repository, the shim holds no worktree-specific path: at run time it uses the engine at the same relative path in the worktree Git runs the hook in, else in the main checkout, whichever worktree was prepared. An engine outside every worktree of the repository, such as the installed Skill launcher, is still called at its stable path."
+acceptance = [
+    "Preparing one worktree with the engine of another and then removing the latter leaves branch updates in the remaining worktrees judged by an engine.",
+    "A branch update in worktree X runs X's engine; with X's engine missing it runs the main checkout's.",
+]
+
+[[change.contract.requirements]]
+id = "HOOK-002"
+outcome = "When no engine is available the branch update is refused with a message naming the remedy; the commit check is never skipped for a missing engine."
+acceptance = [
+    "With neither the updating worktree nor the main checkout holding an engine, and for a missing engine outside the repository, the reference update exits non-zero and the message names maintenance worktree-prepare.",
+    "Shim status keeps reporting intact, damaged, missing or unversioned, and an older engine still leaves a newer shim unchanged.",
+]
+
+[change.contract.autonomy]
+allowed = [
+    "Change the shim generation and its owner tests, reconcile the validation and delivery page, add the changelog entry, run ready and final and deliver.",
+]
+requires_confirmation = ["Additional behavior, schema or dependency changes."]
+
+[[change.execution.steps]]
+id = "STEP-001"
+requirements = ["HOOK-001", "HOOK-002"]
+action = "Add failing real-Git tests, resolve the engine at run time in the shim generator and reconcile the current architecture page and changelog."
+
+[change.approval]
+actor = "R0k1e"
+recorded_at = 2026-12-23
+statement = "The owner approved fixing the worktree-bound engine path of the commit-check shim and shipping it as patch release 0.14.2."
+source = "coordinating session 2026-12-23: fix the commit-check shim engine path and release Signetum 0.14.2"

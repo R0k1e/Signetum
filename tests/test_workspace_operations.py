@@ -1871,25 +1871,52 @@ def test_check_runs_the_engine_of_the_worktree_updating_the_branch(
         engine.parent.mkdir(parents=True)
         engine.write_text(f'#!/bin/sh\ncat >/dev/null\necho "$0" >> {calls}\n')
         engine.chmod(0o755)
-        return engine
+        return str(engine)
 
-    member = opened(root, "plan/engine-owner")
-    owner = fake_engine(member)
-    main_engine = fake_engine(root)
-    monkeypatch.setattr(sys, "executable", str(owner))
-    assert install_commit_check(member)["status"] == "active"
-    shutil.rmtree(member / ".venv")
+    def engines_run(worktree, *arguments):
+        calls.write_text("")
+        completed = run_git(worktree, *arguments)
+        assert completed.returncode == 0, completed.stderr
+        return set(calls.read_text().splitlines())
 
-    git_output(root, "branch", "plan/after-owner-removal")
-    git_output(root, "branch", "-D", "plan/after-owner-removal")
+    owner = opened(root, "plan/engine-owner")
+    other = opened(root, "plan/engine-other")
+    main_engine, owner_engine, other_engine = map(fake_engine, (root, owner, other))
+    # The engine of one worktree prepares another one, as workspace-open does.
+    monkeypatch.setattr(sys, "executable", owner_engine)
+    assert install_commit_check(other)["status"] == "active"
 
-    assert calls.read_text().splitlines() == [str(main_engine)] * 2
+    assert engines_run(other, "branch", "plan/from-other") == {other_engine}
+    assert engines_run(owner, "branch", "plan/from-owner") == {owner_engine}
+    git_output(root, "worktree", "remove", "--force", str(owner))
+    assert engines_run(other, "branch", "plan/after-removal") == {other_engine}
+    assert engines_run(root, "branch", "plan/from-main") == {main_engine}
+
+    shutil.rmtree(other / ".venv")
+    assert engines_run(other, "branch", "plan/fallback") == {main_engine}
     created = tmp_path / "created"
-    git_output(root, "worktree", "add", "-b", "plan/created", str(created))
-    assert set(calls.read_text().splitlines()) == {str(main_engine)}
-    git_output(root, "worktree", "remove", str(created))
+    assert engines_run(root, "worktree", "add", "-b", "plan/created", str(created)) == {main_engine}
+
     shutil.rmtree(root / ".venv")
+    for worktree in (other, root):
+        refused = run_git(worktree, "branch", "plan/without-engine")
+        assert refused.returncode != 0
+        assert "maintenance worktree-prepare" in refused.stderr
+
+
+def test_check_refuses_when_an_engine_outside_the_repository_is_missing(
+    repository, monkeypatch, tmp_path
+):
+    root, _ = repository
+    engine = tmp_path / "engine"
+    engine.write_text("#!/bin/sh\ncat >/dev/null\n")
+    engine.chmod(0o755)
+    monkeypatch.setattr(sys, "executable", str(engine))
+    assert install_commit_check(root)["status"] == "active"
+    engine.unlink()
+
     refused = run_git(root, "branch", "plan/without-engine")
+
     assert refused.returncode != 0
     assert "maintenance worktree-prepare" in refused.stderr
 
