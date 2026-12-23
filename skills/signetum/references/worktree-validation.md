@@ -6,7 +6,9 @@ in the commit cannot satisfy preparation. The editing worktree stays. Ready firs
 resolves the selection and inheritance and prepares the checkout only when a shard
 will execute. A failing prepare shard names the committed source and its declared
 command; fix the cause, commit and run ready again, since the checkout is gone.
-Use a short task branch such as `change/isolate-runtime`, never an opaque identifier.
+Use a short task branch that names what changes, such as `change/isolate-runtime`:
+never an opaque identifier, a plan or version label, or a generic word such as
+`fixes`, `misc` or `cleanup`.
 Follow the project's commit convention. Subjects describe a durable outcome; keep
 related changes together instead of committing each journal event separately.
 Use concise specific change bullets when the project requires them, and explain
