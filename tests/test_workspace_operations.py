@@ -2339,6 +2339,7 @@ def test_cleanup_removes_a_real_worktrunk_checkout_and_branch(repository, monkey
     shutil.copy2(source / "mise.toml", root / "mise.toml")
     git_output(root, "add", "mise.toml")
     git_output(root, "commit", "-m", "declare host tools")
+    git_output(root, "push", "origin", "main")
     monkeypatch.setenv("MISE_TRUSTED_CONFIG_PATHS", str(tmp_path))
     config = tmp_path / "worktrunk.toml"
     config.write_text("")
