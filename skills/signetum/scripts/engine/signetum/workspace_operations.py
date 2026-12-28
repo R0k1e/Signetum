@@ -653,15 +653,18 @@ def _remove_delivered(
         # Git removes a missing registration without recursively deleting a live
         # directory. A kill during disposal can only leave the private staging tree.
         path.rename(staging)
-        # Writers may have added ignored data while earlier entries were moving.
-        # Recheck the isolated tree while its Git index is still available.
-        if names:
-            try:
-                if local_data(staging, patterns):
-                    raise AdmissionError("new ignored data appeared during cleanup; retry")
-            except (OSError, ValueError):
-                staging.rename(path)
-                raise
+    if checkout and staging.exists():
+        # The original name is gone, but Git still knows the index. A writer
+        # may have added ignored data even when the first inventory was empty.
+        try:
+            late = local_data(staging, patterns)
+            if late:
+                saved.mkdir(mode=0o700, parents=True, exist_ok=True)
+                move_local_data(staging, saved, late)
+        except (OSError, ValueError):
+            if not checkout.path.exists():
+                staging.rename(checkout.path)
+            raise
     if checkout:
         result = run_git(repository, "worktree", "remove", "--", str(checkout.path))
         if result.returncode:

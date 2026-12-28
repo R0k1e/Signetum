@@ -74,7 +74,7 @@ def local_data(path: Path, patterns: tuple[str, ...]) -> list[Path]:
     """
     tracked = set(git_output(path, "ls-files", "-z", strip=False).split("\0"))
     declared = _declared(path, patterns)
-    roots = _ignored(path, "--exclude-standard", "--directory")
+    roots = {Path(entry) for entry in _ignored(path, "--exclude-standard", "--directory") if entry}
     saved = []
     opaque = []
 
@@ -107,9 +107,11 @@ def local_data(path: Path, patterns: tuple[str, ...]) -> list[Path]:
                 f"{kind} {name}; stop its owner and move or remove it before retrying"
             )
 
-    for entry in roots:
-        if entry:
-            visit(Path(entry))
+    # Git can list both a directory and its ignored descendants. Only the
+    # outermost entry owns the traversal, independent of listing order.
+    for name in roots:
+        if roots.isdisjoint(name.parents):
+            visit(name)
     if opaque:
         prefixes = tuple(opaque)
         for entry in _ignored(path, "--exclude-standard"):
