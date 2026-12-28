@@ -12,16 +12,18 @@ approved_base = "91125c333e85d7d3a0d59e1d7deb798a7816b15f" # pragma: allowlist s
 
 [[change.contract.requirements]]
 id = "DELIVERY-CLEANUP"
-outcome = "After confirmed publication and local advancement, delivery runs the existing all-delivered cleanup once and reports its removals, retentions and reasons. Cleanup failure or refusal leaves delivery successful. Interrupted cleanup can be repeated independently."
+outcome = "After confirmed publication and local advancement, delivery runs the all-delivered cleanup once and reports its removals, retentions and reasons. Cleanup failure or refusal leaves delivery successful. Interrupted cleanup can be repeated independently."
 acceptance = [
-    "Direct and combined delivery remove proven workspaces and loose branches, keeping dirty, active and unproven work. A refused or failed sweep reports its cause and preserves the published identity.",
+    "Direct and combined delivery remove exact published batches and their admitted members, keeping dirty, active and unproven work. A refused or failed sweep reports its cause and preserves the published identity.",
+    "Real Git fixtures cover synchronized and contained work, hidden edits, locked and missing checkouts, damaged records and independent failures.",
+    "Preparation outputs and caches may go. Move other ignored files by relative path into permanent repository-local storage, report location and bytes, and keep the checkout on move failure.",
     "A stopped sweep leaves completed publication proof and can resume through maintenance without publishing again.",
 ]
 
 [[change.contract.requirements]]
 id = "QUEUE-CLEANUP"
 outcome = "The queue completes the same cleanup once per delivery, including publication retries, and preserves recovery after interruption."
-acceptance = ["Exercise a queue round and a publication retry with disposable repositories, checking the reported removals and retained work."]
+acceptance = ["Verify preservation reports in a queue round and a publication retry with disposable repositories, checking the reported removals and retained work."]
 
 [[change.contract.requirements]]
 id = "GUIDANCE"
@@ -71,10 +73,65 @@ scope = ["Batch lifecycle", "Skill and CLI guidance"]
 statement = "The queue requires explicit actor and source, uses the caller’s message template, holds one local lock and records its batch before opening it for recovery. Each pass, or one with --once, takes unclaimed members ready on any earlier delivery tip in branch order with parents first. It opens a batch, admits each member, reports refusals and withdraws conflicting admissions. It waits for ready members and busy batches, synchronizes an advanced delivery into the batch, runs final --deliver and retries failed publication with bounded backoff. It never runs ready or repeats failed final on the same tip. It completes the delivery sweep once from the target and leaves other members on their tips."
 rationale = "The publishing process must exit before its own checkout can be removed."
 
+[[change.contract.decisions]]
+id = "cleanup-after-delivery/preservation"
+change_id = "cleanup-after-delivery"
+authority = "changes/cleanup-after-delivery/change.toml#decisions/cleanup-after-delivery/preservation"
+parents = ["cleanup-after-delivery/sweep", "cleanup-delivered-branches/branch-cleanup", "detached-checkout-leftovers/detached-checkouts-are-abandoned"]
+reason = "The independent trial lost ignored data and edits hidden from status, removed a synchronized member and let a stale checkout or lock stop unrelated removals. Git can list and remove one checkout independently of Worktrunk's repository-wide inspection. Use Git for the sweep and bind eligibility to completed operations. Keep a recovery record before moving data or releasing a name. Revisit if publication can omit the source identity."
+
+[[change.contract.decisions.clauses]]
+id = "cleanup-after-delivery/workspace"
+change_id = "cleanup-after-delivery"
+action = "amend"
+expected = [{ id = "WORKSPACE-END-001", version = 1 }]
+authority = "changes/cleanup-after-delivery/change.toml#decisions/cleanup-after-delivery/preservation"
+reason = "Content can arrive through another workspace while the local checkout remains in use."
+
+[[change.contract.decisions.clauses.updates]]
+id = "WORKSPACE-END-001"
+version = 2
+topic = "workspace-retirement"
+scope = ["Workspace cleanup, delivery residue removal and status"]
+statement = "Status reports content proof against the last fetched delivery. Cleanup requires the exact tip of a published batch or a named admission in that batch, with completed Git-bound records and publication reachable from fetched delivery. Containment and synchronization alone leave workspaces in place. Check Git state independently of local hiding settings. Preserve ignored files by relative path in permanent repository storage except preparation outputs and caches. Each checkout has its own result and recoverable retirement."
+rationale = "Content can arrive through another workspace while the local checkout remains in use."
+
+[[change.contract.decisions.clauses]]
+id = "cleanup-after-delivery/loose"
+change_id = "cleanup-after-delivery"
+action = "amend"
+expected = [{ id = "WORKSPACE-LOOSE-001", version = 1 }]
+authority = "changes/cleanup-after-delivery/change.toml#decisions/cleanup-after-delivery/preservation"
+reason = "A namespace and ancestry alone cannot prove an admission."
+
+[[change.contract.decisions.clauses.updates]]
+id = "WORKSPACE-LOOSE-001"
+version = 2
+topic = "workspace-retirement"
+scope = ["Cleanup and delivery sweep of branches without worktrees"]
+statement = "Cleanup considers loose change/* and batch/* branches under the same exact publication and admission proof, with non-forced Git deletion. It resumes recorded removals even after the checkout or branch disappears."
+rationale = "A namespace and ancestry alone cannot prove an admission."
+
+[[change.contract.decisions.clauses]]
+id = "cleanup-after-delivery/abandon"
+change_id = "cleanup-after-delivery"
+action = "amend"
+expected = [{ id = "WORKSPACE-ABANDON-001", version = 5 }]
+authority = "changes/cleanup-after-delivery/change.toml#decisions/cleanup-after-delivery/preservation"
+reason = "A contained workspace needs a confirmed exit when cleanup cannot retire it."
+
+[[change.contract.decisions.clauses.updates]]
+id = "WORKSPACE-ABANDON-001"
+version = 6
+topic = "workspace-retirement"
+scope = ["Workspace abandonment"]
+statement = "Owner-confirmed abandonment remains available for work without an exact delivery proof, including contained work. Require the exact tip, actor, confirmation source and reason, retain pending operation summaries and the retirement record, and keep existing protections for primary and delivery checkouts, locks, open operations, staged work, submodules and detached checkouts. Explicit discard alone permits uncommitted changes and aborting an open merge. Branch abandonment compares the confirmed tip atomically. Leftovers remains read-only."
+rationale = "A contained workspace needs a confirmed exit when cleanup cannot retire it."
+
 [[change.execution.steps]]
 id = "IMPLEMENT"
 requirements = ["DELIVERY-CLEANUP", "QUEUE-CLEANUP", "GUIDANCE"]
-action = "Reproduce pending cleanup in a delivery fixture, exercise completion and recovery at the public boundary, reconcile instructions and run member checks."
+action = "Reproduce the independent trial in disposable Git repositories, check delivery, maintenance and queue recovery, measure 160 delivered worktrees, reconcile instructions and run the test suite."
 
 [change.approval]
 actor = "Repository owner"
