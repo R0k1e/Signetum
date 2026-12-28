@@ -16,7 +16,8 @@ outcome = "After confirmed publication and local advancement, delivery runs the 
 acceptance = [
     "Direct and combined delivery remove exact published batches and their admitted members, keeping dirty, active and unproven work. A refused or failed sweep reports its cause and preserves the published identity.",
     "Real Git fixtures cover synchronized and contained work, hidden edits, locked and missing checkouts, damaged records and independent failures.",
-    "Preparation outputs and caches may go. Move other ignored files by relative path into permanent repository-local storage, report location and bytes, and keep the checkout on move failure.",
+    "Only manifest-declared reproducible ignored paths, tagged caches and source-backed Python bytecode may go. Move other ignored files by relative path into permanent repository-local storage, report location and bytes, and keep the checkout on move failure.",
+    "Exercise Git ignore patterns, hard links, special files, Git locks and a new delivery after interruption without a per-file preparation inventory.",
     "A stopped sweep leaves completed publication proof and can resume through maintenance without publishing again.",
 ]
 
@@ -127,6 +128,29 @@ topic = "workspace-retirement"
 scope = ["Workspace abandonment"]
 statement = "Owner-confirmed abandonment remains available for work without an exact delivery proof, including contained work. Require the exact tip, actor, confirmation source and reason, retain pending operation summaries and the retirement record, and keep existing protections for primary and delivery checkouts, locks, open operations, staged work, submodules and detached checkouts. Explicit discard alone permits uncommitted changes and aborting an open merge. Branch abandonment compares the confirmed tip atomically. Leftovers remains read-only."
 rationale = "A contained workspace needs a confirmed exit when cleanup cannot retire it."
+
+[[change.contract.decisions]]
+id = "cleanup-after-delivery/reproducible-paths"
+change_id = "cleanup-after-delivery"
+authority = "changes/cleanup-after-delivery/change.toml#decisions/cleanup-after-delivery/reproducible-paths"
+parents = ["cleanup-after-delivery/preservation"]
+reason = "A manual reinstall or a hard link changes preparation stamps without changing what can be rebuilt. The second trial retained hundreds of megabytes per checkout. The project can declare reproducible paths once in the delivered manifest. A refused or interrupted move must leave the saved data discoverable without binding later work to the old tip."
+
+[[change.contract.decisions.clauses]]
+id = "cleanup-after-delivery/ignored-paths"
+change_id = "cleanup-after-delivery"
+action = "amend"
+expected = [{ id = "WORKSPACE-END-001", version = 2 }]
+authority = "changes/cleanup-after-delivery/change.toml#decisions/cleanup-after-delivery/reproducible-paths"
+reason = "Use Git patterns and current delivery proof instead of preparation stamps."
+
+[[change.contract.decisions.clauses.updates]]
+id = "WORKSPACE-END-001"
+version = 3
+topic = "workspace-retirement"
+scope = ["Workspace cleanup, delivery residue removal and status"]
+statement = "Status reports content proof against the last fetched delivery. Cleanup requires an exact published batch or named admission with completed Git-bound records reachable from fetched delivery. Containment and synchronization alone leave workspaces in place. Check Git state independently of local hiding settings. Move ignored data by relative path into permanent storage except reproducible paths declared with Git ignore patterns at the delivered tip, tagged caches and source-backed Python bytecode. Protect nested work and report special files and Git locks. Each checkout has its own result and recoverable retirement. A new tip supersedes incomplete removal while preserving the location of earlier moves."
+rationale = "The project knows what can be rebuilt. File timestamps and ancestry cannot establish that authority."
 
 [[change.execution.steps]]
 id = "IMPLEMENT"
