@@ -577,7 +577,8 @@ preserving earlier saved locations. A Git lock file is reported for manual
 inspection.
 
 One sweep holds a repository lock. Its local intent precedes the first move.
-Once the data is safe, an atomic rename releases the checkout path. Git removes
+An atomic rename releases the checkout path. The sweep checks the isolated
+checkout for newly ignored data and moves it before Git removes
 the registration, then the sweep disposes of the private staging tree and
 deletes the branch. A retry can finish any of these steps and retire the
 workspace even after its branch disappears. The queue records its delivery

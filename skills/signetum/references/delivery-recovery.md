@@ -140,6 +140,21 @@ repository. Run `git worktree unlock <path>` when it can go. Cleanup reports
 each refusal separately and continues. For a missing checkout inspect
 `git worktree prune --dry-run` before pruning stale registrations.
 
+For an already adopted project, first have everyone update to a Skill
+that supports `reproducible`. Versions through 0.14.3 refuse a manifest
+containing that field. Then add the list to the existing `[repository]`
+table in `signetum.toml` and commit it. For example
+
+```toml
+[repository]
+reproducible = ["node_modules/", "/build/", "reports/*.xml"]
+```
+
+Cleanup reads the manifest at each checkout's delivered tip. A checkout
+opened before the declaration that still carries the earlier manifest
+sends its ignored dependencies to `signetum/saved/` once, subject to the
+cache and bytecode exceptions below.
+
 The checkout goes with ignored paths declared in its delivered
 `[repository] reproducible` list, directories marked by a valid
 `CACHEDIR.TAG` and compiled Python files backed by tracked source.
@@ -153,7 +168,10 @@ Each affected removal reports `saved.path` and `saved.bytes` (regular file
 bytes). The queue reports these under `cleanup.saved` by branch. A failed move
 keeps the checkout and reports any data already moved. A new delivery can
 finish the removal at the new tip. If a path was reused, earlier copies appear
-in `previous_saved`.
+in `previous_saved`. Cleanup checks again after isolating the checkout
+by renaming it, before Git removes its registration. A process that still
+holds an open file or directory can write after that last check. Lock the
+worktree before delivery while such a writer is active.
 
 A socket or FIFO outside declared paths keeps the checkout. Stop its owner
 and move or remove the entry before retrying. Move a nested repository with

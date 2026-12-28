@@ -14,6 +14,13 @@ their original release history. Git and accepted change records retain reasoning
   under the Git common directory and report its path and size. Resume interrupted
   removals across new deliveries and continue past stale or damaged checkouts.
 
+- Before adding `repository.reproducible` to `signetum.toml`, update every
+  user's Skill. Versions through 0.14.3 refuse the field. Checkouts still
+  carrying the earlier manifest save ignored dependencies once at cleanup,
+  except tagged caches and source-backed Python bytecode.
+- Move each ignored file once even when Git lists its parent directory too.
+  Check the isolated checkout again for files written during cleanup.
+
 ## 0.14.3 - 2026-12-24
 
 - The work and validation reference now asks for a task branch that names what
