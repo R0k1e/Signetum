@@ -99,8 +99,8 @@ change committed. `status` lists stalled member workspaces.
 Delivery finishes with [workspace cleanup](references/delivery-recovery.md#workspace-cleanup).
 Only an exact published batch or its admitted member qualifies. Use
 `git worktree lock <path>` to keep a checkout. Inspect `cleanup.removed` and
-`cleanup.retained` for outcomes and reasons. Ignored data outside preparation
-outputs and caches moves to permanent repository-local storage. Report its
+`cleanup.retained` for outcomes and reasons. Ignored data outside declared
+reproducible paths and caches moves to permanent repository-local storage. Report its
 path and size from `saved`, or from `cleanup.saved` by branch in the queue.
 `status` lists what each open workspace proves. Use
 `maintenance workspace-abandon`, or `branch-abandon` for a branch without a checkout,

@@ -80,7 +80,7 @@ result before authorizing delivery.
 Delivery and the queue run [workspace cleanup](skills/signetum/references/delivery-recovery.md#workspace-cleanup).
 Use `git worktree lock <path>` before delivery to keep a checkout. Cleanup
 removes published batches and their admitted members at the exact delivered
-tips. Other ignored data outside preparation outputs and caches moves to
+tips. Ignored data outside declared reproducible paths and caches moves to
 `signetum/saved` under the Git common directory. The result names its location
 and size.
 

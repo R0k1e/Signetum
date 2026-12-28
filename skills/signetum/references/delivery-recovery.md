@@ -140,15 +140,42 @@ repository. Run `git worktree unlock <path>` when it can go. Cleanup reports
 each refusal separately and continues. For a missing checkout inspect
 `git worktree prune --dry-run` before pruning stale registrations.
 
-The checkout goes with its unchanged ignored preparation outputs, directories
-marked by a valid `CACHEDIR.TAG` and compiled Python files backed by tracked
-source. Signetum moves other ignored files, including links, into a private
-directory under the Git common directory's `signetum/saved/`, preserving
-relative paths. Each affected removal reports `saved.path` and `saved.bytes`
-(the total size of regular files). The queue reports these under
-`cleanup.saved` by branch. Signetum never expires this data. A failed move
-keeps the checkout. If some entries moved before a failure, the retained
-entry reports their location. Check that location before resuming work.
+The checkout goes with ignored paths declared in its delivered
+`[repository] reproducible` list, directories marked by a valid
+`CACHEDIR.TAG` and compiled Python files backed by tracked source.
+The list uses root Git ignore syntax. It grants no permission to discard
+tracked or ordinary untracked files. Without it, cleanup reports how to
+declare rebuildable paths. Preparation alone grants no exemption.
+
+Signetum moves other ignored files, including links, into a private directory
+under the Git common directory's `signetum/saved/`, preserving relative paths.
+Each affected removal reports `saved.path` and `saved.bytes` (regular file
+bytes). The queue reports these under `cleanup.saved` by branch. A failed move
+keeps the checkout and reports any data already moved. A new delivery can
+finish the removal at the new tip. If a path was reused, earlier copies appear
+in `previous_saved`.
+
+A socket or FIFO outside declared paths keeps the checkout. Stop its owner
+and move or remove the entry before retrying. Move a nested repository with
+commits or edits to safety first. If a Git lock file remains after a crash,
+check that no Git process is running before removing the named lock by hand.
+
+### Inspect and empty saved data
+
+Signetum never expires saved files. From the delivery checkout, locate the
+storage and inspect its contents and disk use, including hidden entries.
+
+```sh
+saved="$(git rev-parse --git-common-dir)/signetum/saved"
+ls -la "$saved"
+du -sh "$saved"
+```
+
+Open each directory named in the cleanup results and move anything you need
+back to a safe location. To empty the store, wait for cleanup to finish,
+then delete the reviewed directories inside `saved` in your file manager.
+Keep the directory itself. Deleting a saved directory discards its contents
+permanently.
 
 The same proof applies to loose `change/*` and `batch/*` branches. Use
 `maintenance cleanup --branch batch/<task>` to select one. Git can refuse

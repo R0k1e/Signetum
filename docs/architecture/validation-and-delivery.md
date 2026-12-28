@@ -563,12 +563,18 @@ marked assume-unchanged or skip-worktree without editing the user's index.
 The sweep respects `git worktree lock` and reports missing paths with
 `git worktree prune --dry-run`. Local failures retain their own diagnostics.
 
-Successful preparation records ignored outputs in the worktree's Git directory.
-Cleanup can discard unchanged outputs, tagged caches and source-backed Python
-bytecode. It moves other ignored files by relative path to a unique directory
-under `signetum/saved` in the Git common directory. Saved paths and regular
-file sizes appear in the result and retirement record. This storage has no
-automatic expiry. A failed move keeps the checkout.
+The delivered checkout's manifest declares reproducible ignored paths in
+`repository.reproducible`. Git matches this list separately from ordinary
+ignores. Preparation records no file inventory. Cleanup skips declared
+directories during file preservation and uses Git's directory inventory to
+detect nested repositories. A nested repository with its own work blocks
+removal. Tagged caches and source-backed Python bytecode may expire too.
+Other ignored files move by relative path to `signetum/saved` under the Git
+common directory. Results and retirement records report the paths and
+regular file sizes. Storage has no automatic expiry. A failed move keeps the
+checkout. A newer delivered tip can supersede an incomplete intent while
+preserving earlier saved locations. A Git lock file is reported for manual
+inspection.
 
 One sweep holds a repository lock. Its local intent precedes the first move.
 Once the data is safe, an atomic rename releases the checkout path. Git removes

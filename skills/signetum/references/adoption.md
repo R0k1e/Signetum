@@ -109,6 +109,21 @@ Both use the same adoption flow:
    on the owner's decision. The optional
    [validation speed](#validation-speed) settings below belong in the same request
    when the project uses them.
+   The optional `cleanup_template` from `adopt inspect` shows how to declare
+   ignored paths the project can rebuild. Add the list to the existing
+   `[repository]` table in the reviewed manifest, for example
+
+   ```toml
+   [repository]
+   reproducible = ["node_modules/", "/build/", "reports/*.xml", "!reports/keep.xml"]
+   ```
+
+   Git applies the patterns in order, with the same anchoring, directory
+   matching and negation as a root `.gitignore`. Only files Git already
+   ignores qualify. Keep credentials and personal data outside these paths.
+   Each checkout uses its own delivered manifest. Omit the list to preserve
+   ignored files outside tagged caches and source-backed Python bytecode.
+   The shared prepared environment has separate storage and eviction rules.
 3. `adopt preview --repository . --request <request.json> --output <plan.json>`
    captures the source and exact before/after bytes. Show the user that preview.
 4. Apply the approved plan with `adopt apply --repository . --plan <plan.json>
