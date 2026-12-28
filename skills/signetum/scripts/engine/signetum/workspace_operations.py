@@ -851,7 +851,18 @@ def cleanup(
                     key = intent["key"]
                     if intent.get("previous_saved"):
                         row["previous_saved"] = intent["previous_saved"]
-                    if fullmatch(r"[0-9a-f]{32}", key) and (root / "saved" / key).is_dir():
+                    if not fullmatch(r"[0-9a-f]{32}", key):
+                        raise AdmissionError("invalid cleanup storage key")
+                    if intent["worktree"]:
+                        original = root / "cleanup" / key
+                        recreated = Path(intent["worktree"])
+                        if original.is_dir() and recreated.exists():
+                            row["reason"] = (
+                                f"{row['reason']}. The original checkout is at {original}. "
+                                f"Move the recreated folder {recreated} aside, then run "
+                                "maintenance cleanup --all-delivered from the delivery checkout."
+                            )
+                    if (root / "saved" / key).is_dir():
                         row["saved"] = saved_data(root / "saved" / key)
                 except (OSError, ValueError, TypeError, KeyError) as error:
                     row["diagnostic"] = str(error)

@@ -127,6 +127,13 @@ retentions with their reasons under `cleanup`. Failure or refusal reports its
 cause there and leaves delivery successful. Repeat the command from the target
 after an interruption or when a retained checkout is no longer in use.
 
+If cleanup stops after renaming a checkout but before Git removes its
+registration, run `maintenance cleanup --all-delivered` from the delivery
+checkout before retrying `workspace-open`. If a writer recreated the old
+folder, the diagnostic names the original checkout under `signetum/cleanup/`
+in the Git common directory, so move the recreated folder aside and run
+`maintenance cleanup --all-delivered` to finish.
+
 Cleanup removes a clean batch at its published tip and members at the exact
 tips admitted into that batch. It checks completed operation records against
 Git and the fetched delivery branch. A synchronized workspace, a branch at

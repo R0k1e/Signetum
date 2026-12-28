@@ -2520,7 +2520,7 @@ def test_cleanup_keeps_unmerged_loose_branches_even_when_content_landed(reposito
     assert read_record(state_root(root), "change/loose").branch == "change/loose"
 
 
-def test_cleanup_removes_a_real_worktrunk_checkout_and_branch(repository, monkeypatch, tmp_path):
+def use_real_worktrunk(repository, monkeypatch, tmp_path):
     root, _ = repository
     source = Path(__file__).resolve().parents[1]
     shutil.copy2(source / "mise.toml", root / "mise.toml")
@@ -2539,6 +2539,10 @@ def test_cleanup_removes_a_real_worktrunk_checkout_and_branch(repository, monkey
     monkeypatch.setattr(wt, "worktrunk", isolated_worktrunk)
     monkeypatch.setattr(wt, "run_tool", actual_run_tool)
 
+
+def test_cleanup_removes_a_real_worktrunk_checkout_and_branch(repository, monkeypatch, tmp_path):
+    use_real_worktrunk(repository, monkeypatch, tmp_path)
+    root, _ = repository
     [member], deliver = delivery_round(root, "actual-removal")
     git_output(root, "worktree", "lock", str(member))
     deliver()
@@ -2546,6 +2550,58 @@ def test_cleanup_removes_a_real_worktrunk_checkout_and_branch(repository, monkey
     result = ops.cleanup(root, branch="change/actual-removal")
 
     assert removed_outcomes(result["removed"]) == {"change/actual-removal": "delivered"}
+
+
+@pytest.mark.parametrize("fault", ["stopped", "recreated"])
+def test_cleanup_diagnoses_interruption_after_rename(repository, monkeypatch, tmp_path, fault):
+    use_real_worktrunk(repository, monkeypatch, tmp_path)
+    root, _ = repository
+    [member], deliver = delivery_round(root, "interrupted")
+    git_output(root, "worktree", "lock", str(member))
+    deliver()
+    git_output(root, "worktree", "unlock", str(member))
+    original = ops.run_git
+    command = "maintenance cleanup --all-delivered"
+
+    def interrupt(repository, *args, **kwargs):
+        if args[:2] == ("worktree", "remove") and args[-1] == str(member):
+            assert not member.exists()
+            if fault == "stopped":
+                raise KeyboardInterrupt
+            member.mkdir()
+            (member / "late.log").write_text("new data")
+        return original(repository, *args, **kwargs)
+
+    with monkeypatch.context() as context:
+        context.setattr(ops, "run_git", interrupt)
+        if fault == "stopped":
+            with pytest.raises(KeyboardInterrupt):
+                ops.cleanup(root, all_delivered=True)
+        else:
+            first = ops.cleanup(root, all_delivered=True)
+
+    if fault == "stopped":
+        with pytest.raises(AdmissionError) as error:
+            opened(root, "change/new")
+        assert str(member) in str(error.value)
+        assert command in str(error.value)
+    else:
+        [staged] = (state_root(root) / "cleanup").glob("*/")
+        assert (staged / "interrupted.txt").is_file()
+        for result in (first, ops.cleanup(root, all_delivered=True)):
+            retained = result["retained"]
+            assert isinstance(retained, list)
+            [row] = retained
+            assert str(staged) in row["reason"]
+            assert str(member) in row["reason"]
+            assert "move" in row["reason"].lower() and "aside" in row["reason"].lower()
+            assert command in row["reason"]
+        moved = member.rename(tmp_path / "recreated")
+        assert (moved / "late.log").read_text() == "new data"
+
+    result = ops.cleanup(root, all_delivered=True)
+    assert removed_outcomes(result["removed"]) == {"change/interrupted": "delivered"}
+    assert opened(root, "change/new").is_dir()
 
 
 @pytest.mark.parametrize("branch", ["main", "personal/keep", "batch/missing"])
