@@ -167,7 +167,10 @@ def test_interrupted_cleanup_releases_the_name_on_retry(tmp_path, monkeypatch, s
     (source / "key.local").write_text("keep")
     original = workspace_ops.run_git
 
-    def stopped(*args):
+    retire = workspace_ops.retire_record
+
+    def stopped(*args, **kwargs):
+        retire(*args, **kwargs)
         raise KeyboardInterrupt
 
     def interrupt(repository, *args, **kwargs):
@@ -185,6 +188,9 @@ def test_interrupted_cleanup_releases_the_name_on_retry(tmp_path, monkeypatch, s
     assert isinstance(removed_rows, list)
     [removed] = removed_rows
     assert (Path(removed["saved"]["path"]) / "key.local").read_text() == "keep"
+    retirement = Path(removed["retirement"])
+    assert list(retirement.parent.glob("*.json")) == [retirement]
+    assert json.loads(retirement.read_text())["record"]["branch"] == "batch/test"
     assert workspace_ops.cleanup(target, all_delivered=True)["removed"] == []
     assert workspace_ops.workspace_open(target, "batch/test", "main")["status"] == "opened"
 
