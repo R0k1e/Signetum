@@ -571,6 +571,53 @@ def declare_reproducible(root, patterns):
     git_output(root, "push", "origin", "main")
 
 
+@pytest.mark.parametrize("folders", [1, 12])
+def test_cleanup_moves_overlapping_ignored_paths_once(repository, folders):
+    root, _ = repository
+    (root / ".git/info/exclude").write_text("*.log\n.env\n")
+    [member], deliver = delivery_round(root, "logs")
+    expected = {}
+    for index in range(folders):
+        expected[Path(f"logs{index}/app.log")] = f"line {index}"
+        expected[Path(f"logs{index}/nested/private/.env")] = f"key {index}"
+    for name, text in expected.items():
+        (member / name).parent.mkdir(parents=True, exist_ok=True)
+        (member / name).write_text(text)
+
+    result = deliver()
+
+    assert result["retained"] == []
+    saved = next(row["saved"] for row in result["removed"] if row["branch"] == "change/logs")
+    path = Path(saved["path"])
+    assert saved["bytes"] == sum(len(text) for text in expected.values())
+    assert {
+        file.relative_to(path): file.read_text() for file in path.rglob("*") if file.is_file()
+    } == expected
+    assert not member.exists()
+    assert ops.cleanup(root, all_delivered=True)["removed"] == []
+
+
+def test_cleanup_saves_a_file_written_after_an_empty_inventory(repository, monkeypatch):
+    root, _ = repository
+    (root / ".git/info/exclude").write_text(".env\n")
+    [member], deliver = delivery_round(root, "late")
+    rename = Path.rename
+
+    def write_before_isolation(path, target):
+        if path == member:
+            (member / ".env").write_text("late secret")
+        return rename(path, target)
+
+    monkeypatch.setattr(Path, "rename", write_before_isolation)
+    result = deliver()
+
+    assert result["retained"] == []
+    saved = next(row["saved"] for row in result["removed"] if row["branch"] == "change/late")
+    assert (Path(saved["path"]) / ".env").read_text() == "late secret"
+    assert saved["bytes"] == 11
+    assert not member.exists()
+
+
 def test_cleanup_keeps_undeclared_preparation_outputs(repository):
     root, _ = repository
     preparation_command(root, [sys.executable, "-c", "open('key.local', 'w').write('keep')"])
