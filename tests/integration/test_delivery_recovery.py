@@ -160,6 +160,27 @@ def test_published_delivery_resumes_local_move(tmp_path, monkeypatch):
     assert git(target, "rev-parse", "HEAD") == published
 
 
+def test_interrupted_cleanup_releases_the_name_on_retry(tmp_path, monkeypatch):
+    source, target, _, base, tip = delivery(tmp_path, monkeypatch)
+    (target / ".git/info/exclude").write_text("*.local\n")
+    (source / "key.local").write_text("keep")
+    original = workspace_ops.run_git
+
+    def interrupt(repository, *args, **kwargs):
+        if args[:2] == ("branch", "-d") and not source.exists():
+            raise KeyboardInterrupt
+        return original(repository, *args, **kwargs)
+
+    with monkeypatch.context() as context:
+        context.setattr(workspace_ops, "run_git", interrupt)
+        with pytest.raises(KeyboardInterrupt):
+            lifecycle.batch_deliver(source, target, base, tip, message=operation_message())
+    [removed] = workspace_ops.cleanup(target, all_delivered=True)["removed"]
+    assert (Path(removed["saved"]["path"]) / "key.local").read_text() == "keep"
+    assert workspace_ops.cleanup(target, all_delivered=True)["removed"] == []
+    assert workspace_ops.workspace_open(target, "batch/test", "main")["status"] == "opened"
+
+
 def test_interrupted_cleanup_leaves_a_completed_delivery(tmp_path, monkeypatch):
     source, target, remote, base, tip = delivery(tmp_path, monkeypatch)
 

@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import py_compile
 import shutil
 import subprocess
 import sys
@@ -525,6 +526,178 @@ def test_rerunning_sync_does_not_recognize_a_manual_merge(repository):
     assert ops.workspace_sync(member, message=operation_message())["status"] != "recognized"
     tip = git_output(member, "rev-parse", "HEAD")
     assert "delivered.txt" in member_contribution_paths(member, base, tip)
+
+
+def delivery_round(root, *names):
+    members = []
+    for name in names:
+        member = opened(root, f"change/{name}")
+        commit_approval(member, name)
+        commit_file(member, f"{name}.txt")
+        members.append(member)
+    batch = Path(
+        str(
+            lifecycle.batch_open(
+                root,
+                tuple(members),
+                actor="Owner",
+                source="Fixture approval",
+                messages=operation_messages(len(members)),
+            )["worktree"]
+        )
+    )
+    tip = lifecycle.validate(batch, "final")["source"]
+    return members, lambda: lifecycle.batch_deliver(
+        batch, root, lifecycle._recorded_base(batch), tip, message=operation_message()
+    )["cleanup"]
+
+
+def test_cleanup_moves_only_irreplaceable_ignored_files(repository):
+    root, _ = repository
+    preparation_command(
+        root,
+        [
+            sys.executable,
+            "-c",
+            "from pathlib import Path; Path('data').mkdir(exist_ok=True); "
+            "Path('data/generated').write_text('output')",
+        ],
+    )
+    (root / ".gitignore").write_text("data/\n*.pyc\n__pycache__/\n*.local\ncache/\n")
+    (root / "module.py").write_text("value = 1\n")
+    git_output(root, "add", ".")
+    git_output(root, "commit", "-m", "declare preparation and ignored files")
+    git_output(root, "push", "origin", "main")
+    [member], deliver = delivery_round(root, "saved")
+    cache = member / "cache"
+    cache.mkdir()
+    (cache / "CACHEDIR.TAG").write_text("Signature: 8a477f597d28d172789f06886806bc55\n")
+    (cache / "entry").write_text("cached")
+    py_compile.compile(str(member / "module.py"))
+    (member / "data/db").write_bytes(b"rows")
+    secret = member / "my key.local"
+    secret.write_bytes(b"secret")
+    inode = secret.stat().st_ino
+    (member / "data/link").symlink_to("../my key.local")
+
+    result = deliver()
+    saved = next(row["saved"] for row in result["removed"] if row["branch"] == "change/saved")
+    path = Path(saved["path"])
+    assert path.is_relative_to(state_root(root))
+    assert saved["bytes"] == 10
+    assert (path / "my key.local").stat().st_ino == inode
+    assert (path / "data/db").read_bytes() == b"rows"
+    assert (path / "data/link").readlink() == Path("../my key.local")
+    assert not (path / "data/generated").exists()
+    assert not (path / "cache").exists()
+    assert not (path / "__pycache__").exists()
+    assert not member.exists()
+    ops.cleanup(root, all_delivered=True)
+    assert (path / "my key.local").read_bytes() == b"secret"
+
+
+def test_failed_move_keeps_the_checkout_and_other_removals_continue(repository, monkeypatch):
+    root, _ = repository
+    (root / ".git/info/exclude").write_text("*.local\n")
+    (member, other), deliver = delivery_round(root, "saved", "other")
+    secret = member / "key.local"
+    secret.write_text("keep")
+    original = Path.rename
+
+    def denied(path, target):
+        if path == secret:
+            raise PermissionError("cannot move local data")
+        return original(path, target)
+
+    with monkeypatch.context() as context:
+        context.setattr(Path, "rename", denied)
+        result = deliver()
+    assert secret.read_text() == "keep"
+    assert not other.exists()
+    assert any("cannot move local data" in row["reason"] for row in result["retained"])
+    [removed] = ops.cleanup(root, all_delivered=True)["removed"]
+    assert (Path(removed["saved"]["path"]) / secret.name).read_text() == "keep"
+
+
+def test_cleanup_keeps_synchronized_and_unadmitted_work(repository):
+    root, _ = repository
+    waiting = opened(root, "change/waiting")
+    [member], deliver = delivery_round(root, "landed")
+    git_output(root, "worktree", "lock", str(member))
+    deliver()
+    git_output(root, "worktree", "unlock", str(member))
+    ops.workspace_sync(waiting, message=operation_message())
+    (root / ".git/info/exclude").write_text("*.local\n")
+    (waiting / "notes.local").write_text("still in use")
+    git_output(root, "branch", "change/unadmitted", "HEAD")
+
+    result = ops.cleanup(root, all_delivered=True)
+
+    assert removed_outcomes(result["removed"]) == {"change/landed": "delivered"}
+    assert (waiting / "notes.local").read_text() == "still in use"
+    assert git_output(root, "rev-parse", "change/unadmitted") == git_output(
+        root, "rev-parse", "HEAD"
+    )
+    assert {row["branch"] for row in result["retained"]} == {"change/waiting", "change/unadmitted"}
+
+
+def test_cleanup_isolates_locked_missing_and_damaged_workspaces(repository):
+    root, _ = repository
+    (locked, damaged, missing, good), deliver = delivery_round(
+        root, "locked", "damaged", "missing", "good"
+    )
+    git_output(root, "worktree", "lock", "--reason", "keep", str(locked))
+    git_output(root, "worktree", "lock", str(damaged))
+    shutil.rmtree(missing)
+    delivered = deliver()
+    assert delivered["status"] == "cleaned" and not good.exists()
+    git_output(root, "worktree", "unlock", str(damaged))
+    ops.record_path(state_root(root), "change/damaged").write_text("{")
+    manual = root.parent / "scratch checkout"
+    git_output(root, "worktree", "add", "-b", "feature/manual", str(manual))
+    shutil.rmtree(manual)
+
+    result = ops.cleanup(root, all_delivered=True)
+
+    assert result["status"] == "cleaned"
+    assert not good.exists() and locked.exists() and damaged.exists()
+    kept = {row["branch"]: row for row in result["retained"]}
+    assert "locked" in kept["change/locked"]["reason"]
+    assert "unreadable" in kept["change/damaged"]["reason"]
+    for branch, folder in [("feature/manual", manual), ("change/missing", missing)]:
+        assert str(folder) in kept[branch]["worktree"]
+        assert "git worktree prune" in kept[branch]["reason"]
+    git_output(root, "worktree", "unlock", str(locked))
+    assert removed_outcomes(ops.cleanup(root, all_delivered=True)["removed"]) == {
+        "change/locked": "delivered"
+    }
+
+
+def test_cleanup_detects_hidden_edits(repository):
+    root, _ = repository
+    (cfg, assumed, skipped, clean), deliver = delivery_round(
+        root, "cfg", "assumed", "skipped", "clean"
+    )
+    git_output(root, "config", "status.showUntrackedFiles", "no")
+    (cfg / "notes").write_text("untracked")
+    for member, option in [(assumed, "--assume-unchanged"), (skipped, "--skip-worktree")]:
+        git_output(member, "update-index", option, "seed.txt")
+        (member / "seed.txt").write_text(option)
+    for member in (cfg, assumed, skipped):
+        assert not git_output(member, "status", "--porcelain")
+
+    result = deliver()
+
+    assert not clean.exists()
+    assert {row["branch"]: row["reason"] for row in result["retained"]} == {
+        "change/cfg": "dirty",
+        "change/assumed": "dirty",
+        "change/skipped": "dirty",
+    }
+    assert (cfg / "notes").read_text() == "untracked"
+    for member in (assumed, skipped):
+        assert (member / "seed.txt").read_text().startswith("--")
+        assert git_output(member, "ls-files", "-v", "seed.txt")[0] in ("h", "S")
 
 
 def test_cleanup_preserves_protected_fresh_dirty_and_unmerged_workspaces(repository):

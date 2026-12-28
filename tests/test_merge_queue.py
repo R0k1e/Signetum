@@ -93,6 +93,8 @@ def test_queue_delivers_ready_members_round_by_round(repository):
     charlie = ready_member(root, "charlie", "charlie.txt")
     delta = unready_member(root, "delta", "delta.txt")
     echo = unready_member(root, "echo", "echo.txt")
+    (root / ".git/info/exclude").write_text("*.local\n")
+    (alpha / "key.local").write_text("keep")
     finals: list[Path] = []
 
     def ready_during_final(cwd, module, arguments):
@@ -123,6 +125,9 @@ def test_queue_delivers_ready_members_round_by_round(repository):
     # Remaining members stay on their tip; nothing is synchronized after delivery.
     assert "synchronized" not in first and "sync_conflicts" not in first
     assert {"batch/alpha", "change/alpha", "change/charlie"} <= set(first["cleanup"]["removed"])
+    saved = first["cleanup"]["saved"]["change/alpha"]
+    assert saved["bytes"] == 4
+    assert (Path(saved["path"]) / "key.local").read_text() == "keep"
     assert {row["branch"]: row["reason"] for row in first["cleanup"]["retained"]}[
         "change/bravo"
     ] == "not_contained"
