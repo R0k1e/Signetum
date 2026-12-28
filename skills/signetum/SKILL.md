@@ -17,7 +17,7 @@ The Skill owns a locked environment under `~/.local/share/signetum/runtime`, and
 no Signetum dependency belongs in the application. Prerequisites are Git 2.7 or newer for Signetum's
 own commands, Mise and host Python 3.12+; setup selects Python, uv and a pinned
 Worktrunk (0.74) through Mise, and the engine runs that Worktrunk, so a project
-declares none of them for Signetum. Cleanup through Worktrunk needs Git 2.17;
+declares none of them for Signetum. Workspace cleanup needs Git 2.17;
 Worktrunk 0.75 or newer would need Git 2.43. Resolve missing tools before
 promising a usable workspace.
 Read [adoption](references/adoption.md) for setup and the one update procedure.
@@ -97,7 +97,11 @@ run final and deliver; members that pass ready meanwhile open the next batch. Ne
 hold ready members for a planned set. A worker leaves a workspace only with every
 change committed. `status` lists stalled member workspaces.
 Delivery finishes with [workspace cleanup](references/delivery-recovery.md#workspace-cleanup).
-Inspect `cleanup.removed` and `cleanup.retained` for outcomes and reasons.
+Only an exact published batch or its admitted member qualifies. Use
+`git worktree lock <path>` to keep a checkout. Inspect `cleanup.removed` and
+`cleanup.retained` for outcomes and reasons. Ignored data outside preparation
+outputs and caches moves to permanent repository-local storage. Report its
+path and size from `saved`, or from `cleanup.saved` by branch in the queue.
 `status` lists what each open workspace proves. Use
 `maintenance workspace-abandon`, or `branch-abandon` for a branch without a checkout,
 only with the owner's actual confirmation of that tip. You may run it yourself with

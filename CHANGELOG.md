@@ -7,6 +7,11 @@ their original release history. Git and accepted change records retain reasoning
 
 - Delivery now runs the all-delivered cleanup once and reports removals and
   retention reasons. A cleanup failure leaves the delivery successful.
+- Require exact publication and admission records for removal. Keep synchronized,
+  contained, locked and dirty workspaces, including edits hidden by Git settings.
+  Move ignored data outside preparation outputs and caches to `signetum/saved`
+  under the Git common directory and report its path and size. Resume interrupted
+  removals independently and continue past stale or damaged checkouts.
 
 ## 0.14.3 - 2026-12-24
 

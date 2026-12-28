@@ -127,25 +127,36 @@ retentions with their reasons under `cleanup`. Failure or refusal reports its
 cause there and leaves delivery successful. Repeat the command from the target
 after an interruption or when a retained checkout is no longer in use.
 
-Every workspace ends in exactly one proven outcome. Delivered: its tip is in the
-delivery branch. Contained: it is clean and its content already reached the
-delivery branch another way, because each commit outside it is patch-equivalent
-to a delivery commit with no merge resolution of its own, or each path it changed
-already has its content there. The sweep also finds local `change/*` and
-`batch/*` branches without a registered worktree, even when their workspace
-record is gone. Use
-`maintenance cleanup --branch batch/<task>` to select one such branch. Cleanup
-requires delivered or contained proof against fetched delivery, then uses
-non-forced `git branch -d`; a Git refusal retains the branch with its diagnostic,
-including contained content whose history Git still considers unmerged. Each
-removed branch appears in `removed`, without a `worktree` field for a branch-only
-removal. An empty all-delivered sweep succeeds without removing anything. Other loose branch
-names and branches still registered to any checkout are excluded from this
-branch-only sweep.
-A running worker, uncommitted work, an open Git operation, a fresh base or
-uncontained content keeps the workspace in place. `status` lists the outcome
-each open workspace proves.
-Abandoned: only for work the owner decides to drop, run
+Cleanup removes a clean batch at its published tip and members at the exact
+tips admitted into that batch. It checks completed operation records against
+Git and the fetched delivery branch. A synchronized workspace, a branch at
+someone else's tip and a workspace whose changes landed through a cherry-pick
+or squash stay. `status` also reports content already present in delivery.
+An open operation, a fresh base, a changed tip, hidden edits, a held batch or
+an active checkout keeps the workspace in place.
+
+To keep a checkout before delivery, run `git worktree lock <path>` from the
+repository. Run `git worktree unlock <path>` when it can go. Cleanup reports
+each refusal separately and continues. For a missing checkout inspect
+`git worktree prune --dry-run` before pruning stale registrations.
+
+The checkout goes with its unchanged ignored preparation outputs, directories
+marked by a valid `CACHEDIR.TAG` and compiled Python files backed by tracked
+source. Signetum moves other ignored files, including links, into a private
+directory under the Git common directory's `signetum/saved/`, preserving
+relative paths. Each affected removal reports `saved.path` and `saved.bytes`
+(the total size of regular files). The queue reports these under
+`cleanup.saved` by branch. Signetum never expires this data. A failed move
+keeps the checkout. If some entries moved before a failure, the retained
+entry reports their location. Check that location before resuming work.
+
+The same proof applies to loose `change/*` and `batch/*` branches. Use
+`maintenance cleanup --branch batch/<task>` to select one. Git can refuse
+`git branch -d`, in which case the branch stays with its diagnostic.
+An interrupted removal resumes from its local record, including after the
+checkout or branch disappears. An empty sweep succeeds.
+
+For work without delivery proof that the owner decides to drop, run
 `maintenance workspace-abandon <worktree> <confirmed-tip> --actor <owner> --source <confirmation> --reason <why>`
 with the owner's actual confirmation of that exact full commit; never infer it.
 An Agent may run it itself: `--actor` names the owner and `--source` cites where

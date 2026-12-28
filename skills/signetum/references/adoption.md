@@ -63,7 +63,7 @@ the `enabledPlugins` and `extraKnownMarketplaces` `signetum` entries in
 
 Check Git 2.7 or newer for Signetum's own commands, Mise and host Python 3.12+.
 Signetum provides its own Worktrunk 0.74 (`wt`) and uv, so a project declares
-neither for it. Cleanup through Worktrunk needs Git 2.17; Worktrunk 0.75 or newer
+neither for it. Workspace cleanup needs Git 2.17; Worktrunk 0.75 or newer
 would need Git 2.43. A project that still pins Worktrunk keeps working.
 Report missing tools and resolve setup explicitly. Honor the host's Mise trust decision; never trust
 project configuration automatically. Run `setup` to select host Python 3.12, uv 0.12.2 and the pinned Worktrunk (the
