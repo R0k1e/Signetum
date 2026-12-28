@@ -1324,7 +1324,8 @@ def test_delivery_sweeps_every_workspace_that_proves_its_outcome(repository):
     git_output(dirty, "cherry-pick", landed)
     (dirty / "unsaved").write_text("work")
     git_output(root, "branch", "batch/already-gone", base)
-    with subprocess.Popen(  # noqa: S603 -- hold the fixture checkout until stdin closes
+    # Hold the fixture checkout until stdin closes.
+    with subprocess.Popen(
         [sys.executable, "-c", "import sys; sys.stdin.read()"],
         cwd=busy,
         stdin=subprocess.PIPE,

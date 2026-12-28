@@ -175,10 +175,11 @@ def test_interrupted_cleanup_leaves_a_completed_delivery(tmp_path, monkeypatch):
     assert git(remote, "rev-parse", "refs/heads/main") == published
     proof = load_index(target).for_commit(published)
     assert proof is not None and proof["status"] == "completed"
-    assert proof["proof"]["parents"] == [base, tip]
+    assert isinstance(proof["proof"], dict) and proof["proof"]["parents"] == [base, tip]
     assert source.is_dir()
     cleaned = workspace_ops.cleanup(target, all_delivered=True)
-    assert [entry["branch"] for entry in cleaned["removed"]] == ["batch/test"]
+    removed = cleaned["removed"]
+    assert isinstance(removed, list) and [entry["branch"] for entry in removed] == ["batch/test"]
     assert not source.exists()
     assert git(target, "rev-parse", "HEAD") == published
 
