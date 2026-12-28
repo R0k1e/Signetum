@@ -1042,6 +1042,12 @@ class Queue:
         report.fields["cleanup"] = {
             "status": cleanup.document.get("outcome") if cleanup.passed else cleanup.status,
             "retained": cleanup.document.get("retained", []),
+            **({"hint": cleanup.document["hint"]} if "hint" in cleanup.document else {}),
+            "previous_saved": {
+                item["branch"]: item["previous_saved"]
+                for item in _items(cleanup.document.get("removed"))
+                if isinstance(item, dict) and "previous_saved" in item
+            },
             "saved": {
                 item["branch"]: item["saved"]
                 for item in _items(cleanup.document.get("removed"))

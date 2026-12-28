@@ -44,8 +44,7 @@ from signetum.workspace_data import (
     dirty,
     local_data,
     move_local_data,
-    preparation_inventory,
-    record_preparation,
+    reproducible_paths,
     saved_data,
 )
 from signetum.workspaces import (
@@ -78,7 +77,6 @@ def worktree_prepare(
     repository: Path, *, allow_merge: bool = False, temporary: str | None = None
 ) -> PreparationResult:
     """Prepare a worktree; ``temporary`` names the operation that removes it afterwards."""
-    before = preparation_inventory(repository) if temporary is None else None
     result = prepare_workspace(
         repository,
         lambda: configured_validation(load_manifest(repository / "signetum.toml"))[0],
@@ -91,8 +89,6 @@ def worktree_prepare(
             RepositoryValidationAdapter(repository).identify_tool,
         ),
     )
-    if before is not None:
-        record_preparation(repository, before)
     install_commit_check(repository)
     return result
 
@@ -585,6 +581,12 @@ def _branches(repository: Path) -> dict[str, str]:
     }
 
 
+_DECLARATION_HINT = (
+    "Declare rebuildable ignored paths in signetum.toml under repository.reproducible "
+    "using Git ignore patterns."
+)
+
+
 def _pending(root: Path, branch: str) -> Path:
     return root / "cleanup" / record_path(root, branch).name
 
@@ -605,17 +607,17 @@ def _remove_delivered(
     A missing checkout without this intent is never treated as a partial removal.
     """
     pending = _pending(root, branch)
+    intent: dict[str, object]
     if pending.exists():
         intent = json.loads(pending.read_text())
-        if intent["tip"] != tip or not fullmatch(r"[0-9a-f]{32}", intent["key"]):
+        if not fullmatch(r"[0-9a-f]{32}", str(intent["key"])):
             raise AdmissionError("cleanup intent differs from the current branch")
-        path = Path(intent["worktree"]) if intent["worktree"] else None
+        path = Path(str(intent["worktree"])) if intent["worktree"] else None
         if checkout and path != checkout.path:
             raise AdmissionError("cleanup intent differs from the current checkout")
     else:
         path = checkout.path if checkout else None
         intent = {"tip": tip, "worktree": str(path) if path else None, "key": uuid.uuid4().hex}
-        write_local_json(pending, intent)
     key = str(intent["key"])
     staging = root / "cleanup" / key
     saved = root / "saved" / key
@@ -623,10 +625,26 @@ def _remove_delivered(
         raise AdmissionError("cleanup storage must be a private directory")
     if path and not path.exists() and checkout and not staging.exists():
         raise AdmissionError(f"missing checkout {path}; inspect git worktree prune --dry-run")
+    if intent["tip"] != tip and staging.exists():
+        raise AdmissionError("checkout changed during removal of its staged directory")
+    patterns = reproducible_paths(repository, tip)
+    names = []
     if path and path.exists():
         if not checkout or staging.exists():
             raise AdmissionError("checkout path was reused during cleanup")
-        names = local_data(path, discard=discard)
+        names = local_data(path, patterns)
+        if any((saved / name).exists() or (saved / name).is_symlink() for name in names):
+            previous = intent.setdefault("previous_saved", [])
+            if not isinstance(previous, list):
+                raise AdmissionError("invalid earlier saved data locations")
+            previous.append(saved_data(saved))
+            key = uuid.uuid4().hex
+            intent["key"] = key
+            staging = root / "cleanup" / key
+            saved = root / "saved" / key
+    intent["tip"] = tip
+    write_local_json(pending, intent)
+    if path and path.exists():
         if names:
             saved.mkdir(mode=0o700, parents=True, exist_ok=True)
             move_local_data(path, saved, names)
@@ -635,6 +653,15 @@ def _remove_delivered(
         # Git removes a missing registration without recursively deleting a live
         # directory. A kill during disposal can only leave the private staging tree.
         path.rename(staging)
+        # Writers may have added ignored data while earlier entries were moving.
+        # Recheck the isolated tree while its Git index is still available.
+        if names:
+            try:
+                if local_data(staging, patterns):
+                    raise AdmissionError("new ignored data appeared during cleanup; retry")
+            except (OSError, ValueError):
+                staging.rename(path)
+                raise
     if checkout:
         result = run_git(repository, "worktree", "remove", "--", str(checkout.path))
         if result.returncode:
@@ -654,6 +681,8 @@ def _remove_delivered(
         if result.returncode:
             return {"reason": "git_refused", "diagnostic": result.stderr.strip()}
     ending: dict[str, object] = {"outcome": "delivered", "delivery": published}
+    if intent.get("previous_saved"):
+        ending["previous_saved"] = intent["previous_saved"]
     if saved.exists():
         ending["saved"] = saved_data(saved)
     retired = retire_record(root, branch, tip, ending, removal_id=key)
@@ -664,6 +693,7 @@ def _remove_delivered(
         **ending,
         "retirement": str(retired),
         **({"worktree": str(path)} if path else {}),
+        **({"hint": _DECLARATION_HINT} if not patterns else {}),
     }
 
 
@@ -717,6 +747,9 @@ def _settle_checkout(
         return {"reason": "not_delivered" if proof else "not_contained"}
     if record and not is_ancestor(repository, record.base, tip):
         return {"reason": "workspace base is not an ancestor of the delivered tip"}
+    for lock in (root.parent / "packed-refs.lock", root.parent / "refs/heads" / f"{branch}.lock"):
+        if lock.exists():
+            return {"reason": f"Git lock {lock}; remove it only when no Git process is running"}
     return _remove_delivered(repository, root, branch, tip, checkout, published, discard=discard)
 
 
@@ -811,13 +844,17 @@ def cleanup(
                 row["reason"] = str(error)
             if name and _pending(root, name).is_file():
                 try:
-                    key = json.loads(_pending(root, name).read_text())["key"]
+                    intent = json.loads(_pending(root, name).read_text())
+                    key = intent["key"]
+                    if intent.get("previous_saved"):
+                        row["previous_saved"] = intent["previous_saved"]
                     if fullmatch(r"[0-9a-f]{32}", key) and (root / "saved" / key).is_dir():
                         row["saved"] = saved_data(root / "saved" / key)
                 except (OSError, ValueError, TypeError, KeyError) as error:
                     row["diagnostic"] = str(error)
             retained.append(row)
         return {
+            **({"hint": _DECLARATION_HINT} if any("hint" in row for row in removed) else {}),
             "status": "cleaned",
             "remote": published,
             "removed": removed,

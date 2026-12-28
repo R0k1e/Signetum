@@ -1,83 +1,39 @@
-"""Workspace-local preparation evidence and permanent storage for ignored data."""
+"""Preserve ignored data outside reproducible paths and caches."""
 
 import importlib.util
-import json
-import os
 import stat
 import tempfile
-from collections.abc import Iterator
 from pathlib import Path
 
-from signetum.git import git_output, repository_path, run_git
+from signetum.git import git_output, run_git
+from signetum.manifest import parse_manifest
 from signetum.operations import AdmissionError
-from signetum.workspaces import write_local_json
 
 _CACHE_SIGNATURE = b"Signature: 8a477f597d28d172789f06886806bc55"
 
 
-def _files(path: Path, *, checkout: bool = False) -> Iterator[tuple[Path, os.stat_result]]:
-    """Walk without following links or silently dropping unreadable directories."""
-    for folder, directories, files in os.walk(path, onerror=_raise):
-        parent = Path(folder)
-        if checkout and parent == path and ".git" in directories:
-            directories.remove(".git")
-        for name in [*directories, *files]:
-            entry = parent / name
-            info = entry.lstat()
-            if stat.S_ISDIR(info.st_mode):
-                continue
-            yield entry.relative_to(path), info
+def reproducible_paths(repository: Path, tip: str) -> tuple[str, ...]:
+    return parse_manifest(
+        git_output(repository, "show", f"{tip}:signetum.toml")
+    ).repository.reproducible
 
 
-def _raise(error: OSError) -> None:
-    raise error
+def _declared(path: Path, patterns: tuple[str, ...]) -> set[str]:
+    if not patterns:
+        return set()
+    # Git applies the ordered patterns separately from its ordinary ignore sources.
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8") as rules:
+        rules.write("\n".join(patterns) + "\n")
+        rules.flush()
+        return _ignored(path, f"--exclude-from={rules.name}", "--directory")
 
 
-def _stamp(info: os.stat_result) -> list[int]:
-    return [info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns]
-
-
-def _ignored(path: Path) -> set[str]:
+def _ignored(path: Path, *options: str) -> set[str]:
     return set(
-        git_output(
-            path, "ls-files", "--others", "--ignored", "--exclude-standard", "-z", strip=False
-        ).split("\0")
+        git_output(path, "ls-files", "--others", "--ignored", *options, "-z", strip=False).split(
+            "\0"
+        )
     )
-
-
-def _prepared_record(path: Path) -> Path:
-    return repository_path(path, "rev-parse", "--git-dir") / "signetum-prepared.json"
-
-
-def _prepared(path: Path) -> dict[str, list[int]]:
-    try:
-        document = json.loads(_prepared_record(path).read_text())
-    except FileNotFoundError:
-        return {}
-    if not isinstance(document, dict):
-        raise AdmissionError("invalid preparation inventory")
-    return document
-
-
-def preparation_inventory(path: Path) -> dict[str, list[int]]:
-    """Record files, not directory exemptions: later additions stay private."""
-    ignored = _ignored(path)
-    return {
-        str(name): _stamp(info)
-        for name, info in _files(path, checkout=True)
-        if str(name) in ignored
-    }
-
-
-def record_preparation(path: Path, before: dict[str, list[int]]) -> None:
-    previous = _prepared(path)
-    after = preparation_inventory(path)
-    outputs = {
-        name: stamp
-        for name, stamp in after.items()
-        if name not in before or previous.get(name) == before[name]
-    }
-    write_local_json(_prepared_record(path), outputs)
 
 
 def _compiled(path: Path, name: Path, tracked: set[str]) -> bool:
@@ -98,31 +54,67 @@ def _cache(directory: Path) -> bool:
         return stream.read(len(_CACHE_SIGNATURE)) == _CACHE_SIGNATURE
 
 
-def local_data(path: Path, *, discard: bool = False) -> list[Path]:
-    """Only exact preparation products, marked caches and source-backed bytecode expire."""
+def _nested(path: Path, name: str, declared: bool) -> None:
+    nested = path / name
+    if declared and not (
+        git_output(nested, "rev-list", "--all", "--max-count=1")
+        or run_git(nested, "rev-parse", "--verify", "--quiet", "HEAD").returncode == 0
+        or dirty(nested)
+        or git_output(nested, "ls-files", "--others", "--ignored", "--exclude-standard")
+    ):
+        return
+    raise AdmissionError(f"nested repository {name}; move it outside the checkout and retry")
+
+
+def local_data(path: Path, patterns: tuple[str, ...]) -> list[Path]:
+    """Descend only into ignored paths requiring preservation.
+
+    Git's native inventory also identifies nested repositories inside opaque
+    directories. A trailing slash in the uncollapsed listing names a repository.
+    """
     tracked = set(git_output(path, "ls-files", "-z", strip=False).split("\0"))
-    ignored = _ignored(path)
-    prepared = _prepared(path)
-    caches: dict[Path, bool] = {}
+    declared = _declared(path, patterns)
+    roots = _ignored(path, "--exclude-standard", "--directory")
     saved = []
-    for name, info in _files(path, checkout=True):
-        if str(name) in tracked or name == Path(".git"):
-            continue
-        if str(name) not in ignored:
-            if discard:
-                continue
-            raise AdmissionError(f"untracked or nested checkout entry: {name}")
-        if prepared.get(str(name)) == _stamp(info):
-            continue
-        if stat.S_ISREG(info.st_mode) and _compiled(path, name, tracked):
-            continue
-        for parent in name.parents:
-            if parent not in caches:
-                caches[parent] = _cache(path / parent)
-            if caches[parent]:
-                break
+    opaque = []
+
+    def visit(name: Path) -> None:
+        item = path / name
+        relative = str(name)
+        mode = item.lstat().st_mode
+        if stat.S_ISDIR(mode):
+            if relative + "/" in declared or _cache(item):
+                opaque.append(relative + "/")
+                return
+            if (item / ".git").exists() or (item / ".git").is_symlink():
+                _nested(path, relative, False)
+            for child in item.iterdir():
+                visit(name / child.name)
+        elif relative in declared:
+            return
+        elif stat.S_ISLNK(mode) or stat.S_ISREG(mode):
+            if stat.S_ISLNK(mode) or not _compiled(path, name, tracked):
+                saved.append(name)
         else:
-            saved.append(name)
+            kind = (
+                "FIFO"
+                if stat.S_ISFIFO(mode)
+                else "socket"
+                if stat.S_ISSOCK(mode)
+                else "special file"
+            )
+            raise AdmissionError(
+                f"{kind} {name}; stop its owner and move or remove it before retrying"
+            )
+
+    for entry in roots:
+        if entry:
+            visit(Path(entry))
+    if opaque:
+        prefixes = tuple(opaque)
+        for entry in _ignored(path, "--exclude-standard"):
+            if entry.endswith("/") and entry.startswith(prefixes):
+                _nested(path, entry.rstrip("/"), True)
     return saved
 
 
@@ -142,7 +134,11 @@ def move_local_data(path: Path, destination: Path, names: list[Path]) -> None:
 def saved_data(destination: Path) -> dict[str, object]:
     return {
         "path": str(destination),
-        "bytes": sum(info.st_size for _, info in _files(destination) if stat.S_ISREG(info.st_mode)),
+        "bytes": sum(
+            info.st_size
+            for info in (file.lstat() for file in destination.rglob("*"))
+            if stat.S_ISREG(info.st_mode)
+        ),
     }
 
 

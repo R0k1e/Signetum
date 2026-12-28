@@ -2,8 +2,10 @@
 
 import argparse
 import json
+import os
 import py_compile
 import shutil
+import socket
 import subprocess
 import sys
 import time
@@ -535,6 +537,10 @@ def delivery_round(root, *names):
         commit_approval(member, name)
         commit_file(member, f"{name}.txt")
         members.append(member)
+    return members, delivery_for(root, members)
+
+
+def delivery_for(root, members):
     batch = Path(
         str(
             lifecycle.batch_open(
@@ -548,9 +554,36 @@ def delivery_round(root, *names):
     )
     tip = lifecycle.validate(batch, "final")["source"]
     assert isinstance(tip, str)
-    return members, lambda: lifecycle.batch_deliver(
+    return lambda: lifecycle.batch_deliver(
         batch, root, lifecycle._recorded_base(batch), tip, message=operation_message()
     )["cleanup"]
+
+
+def declare_reproducible(root, patterns):
+    manifest = root / "signetum.toml"
+    manifest.write_text(
+        manifest.read_text().replace(
+            "[repository]\n", f"[repository]\nreproducible = {json.dumps(patterns)}\n"
+        )
+    )
+    git_output(root, "add", ".")
+    git_output(root, "commit", "-m", "declare ignored paths")
+    git_output(root, "push", "origin", "main")
+
+
+def test_cleanup_keeps_undeclared_preparation_outputs(repository):
+    root, _ = repository
+    preparation_command(root, [sys.executable, "-c", "open('key.local', 'w').write('keep')"])
+    (root / ".gitignore").write_text("*.local\n")
+    git_output(root, "add", ".")
+    git_output(root, "commit", "-m", "prepare a local file")
+    git_output(root, "push", "origin", "main")
+    [member], deliver = delivery_round(root, "private")
+    result = deliver()
+    saved = next(row["saved"] for row in result["removed"] if row["branch"] == "change/private")
+    assert (Path(saved["path"]) / "key.local").read_text() == "keep"
+    assert "repository.reproducible" in result["hint"]
+    assert not member.exists()
 
 
 def test_cleanup_moves_only_irreplaceable_ignored_files(repository):
@@ -564,17 +597,26 @@ def test_cleanup_moves_only_irreplaceable_ignored_files(repository):
             "Path('data/generated').write_text('output')",
         ],
     )
-    (root / ".gitignore").write_text("data/\n*.pyc\n__pycache__/\n*.local\ncache/\n")
+    (root / ".gitignore").write_text("data/\n*.pyc\n__pycache__/\n*.local\ncache/\ndeps/\n")
     (root / "module.py").write_text("value = 1\n")
     git_output(root, "add", ".")
-    git_output(root, "commit", "-m", "declare preparation and ignored files")
-    git_output(root, "push", "origin", "main")
+    declare_reproducible(root, ["data/generated", "deps/", "*.local", "!my key.local"])
     [member], deliver = delivery_round(root, "saved")
+    git_output(root, "worktree", "lock", str(member))
+    deliver()
+    git_output(root, "worktree", "unlock", str(member))
+    # A later policy on main must not reclassify this member's data.
+    manifest = root / "signetum.toml"
+    manifest.write_text(manifest.read_text().replace("data/generated", "data/"))
+    git_output(root, "commit", "-am", "change the policy for future work")
+    git_output(root, "push", "origin", "main")
     cache = member / "cache"
     cache.mkdir()
     (cache / "CACHEDIR.TAG").write_text("Signature: 8a477f597d28d172789f06886806bc55\n")
     (cache / "entry").write_text("cached")
     py_compile.compile(str(member / "module.py"))
+    (member / "deps").mkdir()
+    (member / "deps/package").hardlink_to(member / "data/generated")
     (member / "data/db").write_bytes(b"rows")
     (member / "data/changed").write_bytes(b"keep")
     ops.worktree_prepare(member)
@@ -583,8 +625,10 @@ def test_cleanup_moves_only_irreplaceable_ignored_files(repository):
     inode = secret.stat().st_ino
     (member / "data/link").symlink_to("../my key.local")
 
-    result = deliver()
-    saved = next(row["saved"] for row in result["removed"] if row["branch"] == "change/saved")
+    result = ops.cleanup(root, all_delivered=True)
+    rows = result["removed"]
+    assert isinstance(rows, list)
+    saved = next(row["saved"] for row in rows if row["branch"] == "change/saved")
     path = Path(saved["path"])
     assert path.is_relative_to(state_root(root))
     assert saved["bytes"] == 14
@@ -593,11 +637,107 @@ def test_cleanup_moves_only_irreplaceable_ignored_files(repository):
     assert (path / "data/db").read_bytes() == b"rows"
     assert (path / "data/link").readlink() == Path("../my key.local")
     assert not (path / "data/generated").exists()
+    assert not (path / "deps").exists()
     assert not (path / "cache").exists()
     assert not (path / "__pycache__").exists()
     assert not member.exists()
     ops.cleanup(root, all_delivered=True)
     assert (path / "my key.local").read_bytes() == b"secret"
+
+
+@pytest.mark.parametrize("failure", ["fifo", "interrupted"])
+def test_new_delivery_supersedes_an_incomplete_move(repository, monkeypatch, failure):
+    root, _ = repository
+    (root / ".git/info/exclude").write_text("data/\n")
+    [member], deliver = delivery_round(root, "again")
+    data = member / "data"
+    data.mkdir()
+    (data / "one").write_text("first")
+    (data / "two").write_text("second")
+    if failure == "fifo":
+        os.mkfifo(data / "pipe")
+        result = deliver()
+        [kept] = result["retained"]
+        assert "data/pipe" in kept["reason"]
+        assert not list((state_root(root) / "cleanup").glob("*.json"))
+        (data / "pipe").unlink()
+    else:
+        rename = Path.rename
+
+        def stop(path, target):
+            result = rename(path, target)
+            if path.parent == data:
+                raise KeyboardInterrupt
+            return result
+
+        with monkeypatch.context() as context:
+            context.setattr(Path, "rename", stop)
+            with pytest.raises(KeyboardInterrupt):
+                deliver()
+    commit_file(member, "more.txt")
+    result = delivery_for(root, [member])()
+    removed = next(row for row in result["removed"] if row["branch"] == "change/again")
+    assert not member.exists()
+    assert not list((state_root(root) / "cleanup").glob("*.json"))
+    saved = Path(removed["saved"]["path"])
+    assert (saved / "data/one").read_text() == "first"
+    assert (saved / "data/two").read_text() == "second"
+
+
+def test_special_files_and_nested_work_are_checked_before_removal(repository):
+    root, _ = repository
+    (root / ".gitignore").write_text("data/\ncache/\n")
+    declare_reproducible(root, ["cache/"])
+    (sock, pipe, nested, disposable, edited), deliver = delivery_round(
+        root, "sock", "pipe", "nested", "disposable", "edited"
+    )
+    for member in (sock, pipe, nested, disposable, edited):
+        (member / "data").mkdir()
+        (member / "cache").mkdir()
+    with socket.socket(socket.AF_UNIX) as listener:
+        previous = Path.cwd()
+        try:
+            os.chdir(sock / "data")
+            listener.bind("socket")
+        finally:
+            os.chdir(previous)
+    os.mkfifo(pipe / "data/pipe")
+    os.mkfifo(disposable / "cache/pipe")
+    git_output(nested, "init", "cache/repo")
+    git_output(nested / "cache/repo", "commit", "--allow-empty", "-m", "private")
+    git_output(disposable, "init", "cache/empty")
+    git_output(edited, "init", "cache/private")
+    (edited / "cache/private/work").write_text("uncommitted")
+    result = deliver()
+    reasons = {row["branch"]: row["reason"] for row in result["retained"]}
+    assert "data/socket" in reasons["change/sock"]
+    assert "data/pipe" in reasons["change/pipe"]
+    assert "cache/repo" in reasons["change/nested"]
+    assert "cache/private" in reasons["change/edited"]
+    assert not disposable.exists()
+    assert all(path.exists() for path in (sock, pipe, nested))
+
+
+@pytest.mark.parametrize("lock", ["packed-refs.lock", "refs/heads/change/locked.lock"])
+def test_cleanup_reports_git_lock_without_deleting_it(repository, lock):
+    root, _ = repository
+    [member], deliver = delivery_round(root, "locked")
+    git_output(root, "worktree", "lock", str(member))
+    deliver()
+    git_output(root, "worktree", "unlock", str(member))
+    path = root / ".git" / lock
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.touch()
+    result = ops.cleanup(root, all_delivered=True)
+    retained = result["retained"]
+    assert isinstance(retained, list)
+    assert str(path) in retained[0]["reason"]
+    assert "no Git" in retained[0]["reason"]
+    assert path.exists()
+    path.unlink()
+    assert removed_outcomes(ops.cleanup(root, all_delivered=True)["removed"], root) == {
+        "change/locked": "delivered"
+    }
 
 
 def test_failed_move_keeps_the_checkout_and_other_removals_continue(repository, monkeypatch):
