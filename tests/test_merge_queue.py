@@ -247,6 +247,27 @@ def test_a_failed_publication_is_retried_without_another_final(repository):
     assert (root / "alpha.txt").is_file()
 
 
+def test_queue_resumes_cleanup_after_the_batch_directory_is_gone(repository):
+    root, _ = repository
+    ready_member(root, "alpha", "alpha.txt")
+
+    def stop_in_cleanup(cwd, module, arguments):
+        if arguments[:1] == ["cleanup"]:
+            batch = ops.workspace_destination(root, "batch/alpha")
+            git_output(root, "worktree", "remove", str(batch))
+            raise Killed
+        return None
+
+    with pytest.raises(Killed):
+        queue_pass(root, operations(root, stop_in_cleanup))
+
+    resumed = queue_pass(root, operations(root))
+    assert resumed["outcome"] == "delivered"
+    assert resumed["delivery"]["members"] == ["change/alpha"]
+    assert set(resumed["cleanup"]["removed"]) == {"batch/alpha", "change/alpha"}
+    assert git_output(root, "branch", "--format=%(refname:short)") == "main"
+
+
 def test_a_killed_queue_resumes_its_batch(repository):
     root, _ = repository
     ready_member(root, "alpha", "shared.txt", "alpha")

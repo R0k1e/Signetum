@@ -417,6 +417,11 @@ class Queue:
     def _pass(self, report: Report) -> Report:
         state = self._state()
         _, delivered = fresh_delivery(self.repository)
+        delivery = state.get("delivery")
+        if state.get("phase") == "delivered" and isinstance(delivery, dict):
+            report.fields["resumed"] = True
+            report.fields.update(delivery)
+            return self._finish_cleanup(report, state)
         workspaces = self._workspaces()
         batch = self._own(state, "batch_branch", workspaces)
         if batch is not None and self._delivered(batch, delivered):
@@ -1001,8 +1006,6 @@ class Queue:
         evidence.
         """
 
-        state["phase"] = "delivered"
-        self._save(state)
         report.fields["batch"] = str(batch.path)
         report.fields["batch_branch"] = batch.branch
         report.fields["delivery"] = {
@@ -1020,6 +1023,14 @@ class Queue:
                 )
             ),
         }
+        state["phase"] = "delivered"
+        state["delivery"] = {
+            key: report.fields[key] for key in ("batch", "batch_branch", "delivery")
+        }
+        self._save(state)
+        return self._finish_cleanup(report, state)
+
+    def _finish_cleanup(self, report: Report, state: dict[str, object]) -> Report:
         try:
             cleanup = self._run(self.settings.target, "maintenance", ["cleanup", "--all-delivered"])
         except (OperationError, OSError) as error:
@@ -1031,6 +1042,11 @@ class Queue:
         report.fields["cleanup"] = {
             "status": cleanup.document.get("outcome") if cleanup.passed else cleanup.status,
             "retained": cleanup.document.get("retained", []),
+            "saved": {
+                item["branch"]: item["saved"]
+                for item in _items(cleanup.document.get("removed"))
+                if isinstance(item, dict) and "saved" in item
+            },
             "removed": [
                 item.get("branch")
                 for item in _items(cleanup.document.get("removed"))

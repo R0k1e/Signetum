@@ -12,7 +12,6 @@ from native_tools import patch_worktrunk
 from operation_messages import operation_message
 from signetum import lifecycle
 from signetum import workspace_operations as workspace_ops
-from signetum import worktrunk as wt
 from signetum.execution_review import execution_review_inputs
 from signetum.manifest import load_manifest
 from signetum.operation_records import commit_message, load_index
@@ -21,6 +20,7 @@ from signetum.publication_binding import bind_publication, review_local_inputs
 from signetum.validation.execution import build_evidence_identity
 from signetum.workspaces import WorkspaceRecord, write_record
 from test_batch_admission import MANIFEST
+from test_workspace_operations import delivery_round
 
 pytestmark = pytest.mark.usefixtures("consumer_engine")
 
@@ -160,22 +160,30 @@ def test_published_delivery_resumes_local_move(tmp_path, monkeypatch):
     assert git(target, "rev-parse", "HEAD") == published
 
 
-def test_interrupted_cleanup_releases_the_name_on_retry(tmp_path, monkeypatch):
+@pytest.mark.parametrize("step", ["worktree", "branch", "retirement"])
+def test_interrupted_cleanup_releases_the_name_on_retry(tmp_path, monkeypatch, step):
     source, target, _, base, tip = delivery(tmp_path, monkeypatch)
     (target / ".git/info/exclude").write_text("*.local\n")
     (source / "key.local").write_text("keep")
     original = workspace_ops.run_git
 
+    def stopped(*args):
+        raise KeyboardInterrupt
+
     def interrupt(repository, *args, **kwargs):
-        if args[:2] == ("branch", "-d") and not source.exists():
+        if args[0] == step and args[1] in ("remove", "-d") and not source.exists():
             raise KeyboardInterrupt
         return original(repository, *args, **kwargs)
 
     with monkeypatch.context() as context:
         context.setattr(workspace_ops, "run_git", interrupt)
+        if step == "retirement":
+            context.setattr(workspace_ops, "retire_record", stopped)
         with pytest.raises(KeyboardInterrupt):
             lifecycle.batch_deliver(source, target, base, tip, message=operation_message())
-    [removed] = workspace_ops.cleanup(target, all_delivered=True)["removed"]
+    removed_rows = workspace_ops.cleanup(target, all_delivered=True)["removed"]
+    assert isinstance(removed_rows, list)
+    [removed] = removed_rows
     assert (Path(removed["saved"]["path"]) / "key.local").read_text() == "keep"
     assert workspace_ops.cleanup(target, all_delivered=True)["removed"] == []
     assert workspace_ops.workspace_open(target, "batch/test", "main")["status"] == "opened"
@@ -188,7 +196,7 @@ def test_interrupted_cleanup_leaves_a_completed_delivery(tmp_path, monkeypatch):
         raise KeyboardInterrupt
 
     with monkeypatch.context() as context:
-        context.setattr(wt, "worktrunk", interrupt)
+        context.setattr(workspace_ops, "checkout_inventory", interrupt)
         with pytest.raises(KeyboardInterrupt):
             lifecycle.batch_deliver(source, target, base, tip, message=operation_message())
 
@@ -383,46 +391,52 @@ def test_publication_preserves_configured_hook_and_its_input(tmp_path, monkeypat
 @pytest.mark.parametrize("failure", [InfrastructureError, lifecycle.AdmissionError])
 def test_cleanup_failure_does_not_change_a_successful_publication(tmp_path, monkeypatch, failure):
     source, target, _, base, tip = delivery(tmp_path, monkeypatch)
-    original = wt.worktrunk
 
-    def unavailable(repository, arguments, **kwargs):
-        if arguments[0] == "remove":
-            raise failure("fixture Worktrunk unavailable during cleanup")
-        return original(repository, arguments, **kwargs)
+    def unavailable(repository):
+        raise failure("fixture Git inventory unavailable during cleanup")
 
-    monkeypatch.setattr(wt, "worktrunk", unavailable)
+    monkeypatch.setattr(workspace_ops, "checkout_inventory", unavailable)
     result = lifecycle.batch_deliver(source, target, base, tip, message=operation_message())
     published = result["remote"]
     assert result["status"] == "delivered"
     cleanup = result["cleanup"]
     assert isinstance(cleanup, dict) and cleanup["status"] == failure.status
-    assert "Worktrunk unavailable" in cleanup["cause"]
+    assert "Git inventory unavailable" in cleanup["cause"]
     assert cleanup["removed"] == []
-    assert [entry["branch"] for entry in cleanup["retained"]] == ["batch/test"]
+    assert cleanup["retained"] == []
     assert git(target, "rev-parse", "HEAD") == published
     assert git(target, "ls-remote", "origin", "refs/heads/main").split()[0] == published
     assert source.exists()
 
 
-def test_cleanup_reports_progress_when_a_later_removal_fails(tmp_path, monkeypatch):
-    source, target, _, base, tip = delivery(tmp_path, monkeypatch)
-    git(target, "branch", "change/loose", base)
+def test_cleanup_reports_progress_when_a_later_removal_fails(repository, monkeypatch):
+    root, _ = repository
+    (first, second), deliver = delivery_round(root, "first", "second")
+    git(root, "worktree", "lock", str(first))
+    git(root, "worktree", "lock", str(second))
+    deliver()
+    git(root, "worktree", "unlock", str(first))
+    git(root, "worktree", "unlock", str(second))
+    git(root, "worktree", "remove", str(second))
     original = workspace_ops.run_git
 
     def refused(repository, *arguments, **kwargs):
-        if arguments[:2] == ("branch", "-d"):
+        if arguments[:2] == ("branch", "-d") and arguments[-1] == "change/second":
             raise InfrastructureError("fixture branch deletion failed")
         return original(repository, *arguments, **kwargs)
 
     monkeypatch.setattr(workspace_ops, "run_git", refused)
-    result = lifecycle.batch_deliver(source, target, base, tip, message=operation_message())
-    assert result["status"] == "delivered"
-    cleanup = result["cleanup"]
-    assert isinstance(cleanup, dict) and cleanup["status"] == "infrastructure_error"
-    assert [item["branch"] for item in cleanup["removed"]] == ["batch/test"]
-    assert [item["branch"] for item in cleanup["retained"]] == ["change/loose"]
-    assert not source.exists()
-    assert git(target, "rev-parse", "change/loose") == base
+    # A later branch-only failure must report the earlier successful removal.
+    cleanup = workspace_ops.cleanup_after_delivery(root)
+    assert cleanup["status"] == "cleaned"
+    rows = cleanup["removed"]
+    assert isinstance(rows, list)
+    assert [item["branch"] for item in rows] == ["change/first"]
+    assert cleanup["retained"] == [
+        {"branch": "change/second", "reason": "fixture branch deletion failed"}
+    ]
+    assert not first.exists()
+    assert git(root, "rev-parse", "change/second")
 
 
 def test_receive_pack_rejects_advance_after_pre_push_negotiation(tmp_path, monkeypatch):

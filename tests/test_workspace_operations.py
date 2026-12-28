@@ -547,6 +547,7 @@ def delivery_round(root, *names):
         )
     )
     tip = lifecycle.validate(batch, "final")["source"]
+    assert isinstance(tip, str)
     return members, lambda: lifecycle.batch_deliver(
         batch, root, lifecycle._recorded_base(batch), tip, message=operation_message()
     )["cleanup"]
@@ -575,6 +576,8 @@ def test_cleanup_moves_only_irreplaceable_ignored_files(repository):
     (cache / "entry").write_text("cached")
     py_compile.compile(str(member / "module.py"))
     (member / "data/db").write_bytes(b"rows")
+    (member / "data/changed").write_bytes(b"keep")
+    ops.worktree_prepare(member)
     secret = member / "my key.local"
     secret.write_bytes(b"secret")
     inode = secret.stat().st_ino
@@ -584,7 +587,8 @@ def test_cleanup_moves_only_irreplaceable_ignored_files(repository):
     saved = next(row["saved"] for row in result["removed"] if row["branch"] == "change/saved")
     path = Path(saved["path"])
     assert path.is_relative_to(state_root(root))
-    assert saved["bytes"] == 10
+    assert saved["bytes"] == 14
+    assert (path / "data/changed").read_bytes() == b"keep"
     assert (path / "my key.local").stat().st_ino == inode
     assert (path / "data/db").read_bytes() == b"rows"
     assert (path / "data/link").readlink() == Path("../my key.local")
@@ -615,7 +619,9 @@ def test_failed_move_keeps_the_checkout_and_other_removals_continue(repository, 
     assert secret.read_text() == "keep"
     assert not other.exists()
     assert any("cannot move local data" in row["reason"] for row in result["retained"])
-    [removed] = ops.cleanup(root, all_delivered=True)["removed"]
+    removed_rows = ops.cleanup(root, all_delivered=True)["removed"]
+    assert isinstance(removed_rows, list)
+    [removed] = removed_rows
     assert (Path(removed["saved"]["path"]) / secret.name).read_text() == "keep"
 
 
@@ -624,7 +630,10 @@ def test_cleanup_keeps_synchronized_and_unadmitted_work(repository):
     waiting = opened(root, "change/waiting")
     [member], deliver = delivery_round(root, "landed")
     git_output(root, "worktree", "lock", str(member))
+    alias = opened(root, "batch/alias")
+    git_output(alias, "merge", "--ff-only", "batch/landed")
     deliver()
+    assert alias.exists()
     git_output(root, "worktree", "unlock", str(member))
     ops.workspace_sync(waiting, message=operation_message())
     (root / ".git/info/exclude").write_text("*.local\n")
@@ -638,7 +647,13 @@ def test_cleanup_keeps_synchronized_and_unadmitted_work(repository):
     assert git_output(root, "rev-parse", "change/unadmitted") == git_output(
         root, "rev-parse", "HEAD"
     )
-    assert {row["branch"] for row in result["retained"]} == {"change/waiting", "change/unadmitted"}
+    retained = result["retained"]
+    assert isinstance(retained, list)
+    assert {row["branch"] for row in retained} == {
+        "batch/alias",
+        "change/waiting",
+        "change/unadmitted",
+    }
 
 
 def test_cleanup_isolates_locked_missing_and_damaged_workspaces(repository):
@@ -661,7 +676,9 @@ def test_cleanup_isolates_locked_missing_and_damaged_workspaces(repository):
 
     assert result["status"] == "cleaned"
     assert not good.exists() and locked.exists() and damaged.exists()
-    kept = {row["branch"]: row for row in result["retained"]}
+    retained = result["retained"]
+    assert isinstance(retained, list)
+    kept = {row["branch"]: row for row in retained}
     assert "locked" in kept["change/locked"]["reason"]
     assert "unreadable" in kept["change/damaged"]["reason"]
     for branch, folder in [("feature/manual", manual), ("change/missing", missing)]:
@@ -689,7 +706,9 @@ def test_cleanup_detects_hidden_edits(repository):
     result = deliver()
 
     assert not clean.exists()
-    assert {row["branch"]: row["reason"] for row in result["retained"]} == {
+    retained = result["retained"]
+    assert isinstance(retained, list)
+    assert {row["branch"]: row["reason"] for row in retained} == {
         "change/cfg": "dirty",
         "change/assumed": "dirty",
         "change/skipped": "dirty",
@@ -702,23 +721,23 @@ def test_cleanup_detects_hidden_edits(repository):
 
 def test_cleanup_preserves_protected_fresh_dirty_and_unmerged_workspaces(repository):
     root, _ = repository
-    delivered = opened(root, "plan/delivered")
-    commit_file(delivered, "delivered.txt")
-    publish_member(root, delivered)
-    dirty = opened(root, "plan/dirty")
-    commit_file(dirty, "dirty.txt")
-    publish_member(root, dirty)
+    (delivered, dirty), deliver = delivery_round(root, "delivered", "dirty")
+    for member in (delivered, dirty):
+        git_output(root, "worktree", "lock", str(member))
+    deliver()
+    for member in (delivered, dirty):
+        git_output(root, "worktree", "unlock", str(member))
     (dirty / "untracked.txt").write_text("keep")
     advanced = opened(root, "plan/advanced")
     commit_file(advanced, "advanced.txt")
     fresh = opened(root, "plan/fresh")
     result = ops.cleanup(root, all_delivered=True)
-    assert removed_outcomes(result["removed"]) == {"plan/delivered": "delivered"}
+    assert removed_outcomes(result["removed"]) == {"change/delivered": "delivered"}
     retained = result["retained"]
     assert isinstance(retained, list)
     reasons = {row["branch"]: row["reason"] for row in retained}
     assert reasons == {
-        "plan/dirty": "dirty",
+        "change/dirty": "dirty",
         "plan/advanced": "not_contained",
         "plan/fresh": "fresh_workspace",
     }
@@ -728,12 +747,15 @@ def test_cleanup_preserves_protected_fresh_dirty_and_unmerged_workspaces(reposit
 @pytest.mark.parametrize("staged", [False, True])
 def test_explicit_discard_never_discards_staged_work(repository, staged):
     root, _ = repository
-    member = opened(root, "plan/discard")
-    commit_file(member, "own.txt")
-    publish_member(root, member)
-    (member / "own.txt").write_text("uncommitted")
+    [member], deliver = delivery_round(root, "discard")
+    git_output(root, "worktree", "lock", str(member))
+    deliver()
+    git_output(root, "worktree", "unlock", str(member))
+    (member / "discard.txt").write_text("uncommitted")
+    (root / ".git/info/exclude").write_text("*.local\n")
+    (member / "keep.local").write_text("ignored")
     if staged:
-        git_output(member, "add", "own.txt")
+        git_output(member, "add", "discard.txt")
     result = ops.cleanup(root, worktree=member, discard=True)
     if staged:
         retained = result["retained"]
@@ -741,7 +763,10 @@ def test_explicit_discard_never_discards_staged_work(repository, staged):
         assert retained[0]["reason"] == "staged"
         assert member.exists()
     else:
-        assert removed_outcomes(result["removed"]) == {"plan/discard": "delivered"}
+        assert removed_outcomes(result["removed"]) == {"change/discard": "delivered"}
+        removed = result["removed"]
+        assert isinstance(removed, list)
+        assert (Path(removed[0]["saved"]["path"]) / "keep.local").read_text() == "ignored"
         assert not member.exists()
 
 
@@ -1023,7 +1048,7 @@ def test_open_refuses_unsafe_managed_destinations_before_creation(repository, ob
 
 
 @pytest.mark.parametrize("landing", ["cherry-pick", "squash"])
-def test_cleanup_removes_a_workspace_whose_commits_reached_delivery(repository, landing):
+def test_cleanup_keeps_a_workspace_whose_content_reached_delivery(repository, landing):
     root, _ = repository
     member = opened(root, "plan/landed")
     first = commit_file(member, "first.txt", "one\n")
@@ -1042,26 +1067,27 @@ def test_cleanup_removes_a_workspace_whose_commits_reached_delivery(repository, 
 
     result = ops.cleanup(root, all_delivered=True)
 
-    assert removed_outcomes(result["removed"]) == {"plan/landed": "contained"}
-    removed = result["removed"]
-    assert isinstance(removed, list)
+    assert result["removed"] == []
+    proof = ops.content_proof(root, second, git_output(root, "rev-parse", "HEAD"))
+    assert proof is not None and proof["outcome"] == "contained"
     if landing == "cherry-pick":
-        assert removed[0]["proof"] == "patch"
-        assert removed[0]["commits"] == sorted((first, second))
+        assert proof["proof"] == "patch"
+        assert proof["commits"] == sorted((first, second))
     else:
-        assert removed[0]["proof"] == "tree"
-        assert removed[0]["paths"] == ["first.txt", "second.txt"]
-    assert result["retained"] == [
-        {"branch": "plan/pending", "worktree": str(pending), "reason": "not_contained"}
-    ]
-    assert pending.exists()
-    retired = tuple((state_root(root) / "retired").rglob("*.json"))
-    assert len(retired) == 1
-    assert json.loads(retired[0].read_text())["record"]["branch"] == "plan/landed"
+        assert proof["proof"] == "tree"
+        assert proof["paths"] == ["first.txt", "second.txt"]
+    retained = result["retained"]
+    assert isinstance(retained, list)
+    assert {row["branch"]: row["reason"] for row in retained} == {
+        "plan/landed": "not_delivered",
+        "plan/pending": "not_contained",
+    }
+    assert member.exists() and pending.exists()
+    assert not list((state_root(root) / "retired").rglob("*.json"))
 
 
 @pytest.mark.parametrize("own_content", [False, True])
-def test_cleanup_removes_a_batch_whose_member_landed_through_another_batch(repository, own_content):
+def test_cleanup_keeps_a_batch_whose_member_landed_through_another_batch(repository, own_content):
     root, _ = repository
     base = git_output(root, "rev-parse", "HEAD")
     member = opened(root, "plan/shared")
@@ -1077,16 +1103,14 @@ def test_cleanup_removes_a_batch_whose_member_landed_through_another_batch(repos
 
     result = ops.cleanup(root, all_delivered=True)
 
-    if own_content:
-        assert removed_outcomes(result["removed"]) == {"plan/shared": "delivered"}
-        assert result["retained"] == [
-            {"branch": "batch/superseded", "worktree": str(batch), "reason": "not_contained"}
-        ]
-    else:
-        assert removed_outcomes(result["removed"]) == {
-            "plan/shared": "delivered",
-            "batch/superseded": "contained",
-        }
+    assert result["removed"] == []
+    retained = result["retained"]
+    assert isinstance(retained, list)
+    assert {row["branch"]: row["reason"] for row in retained} == {
+        "plan/shared": "not_delivered",
+        "batch/superseded": "not_contained" if own_content else "not_delivered",
+    }
+    assert member.exists() and batch.exists()
 
 
 @pytest.mark.parametrize("change", ["untracked", "modified"])
@@ -1143,9 +1167,8 @@ def test_abandonment_requires_the_owners_confirmation_of_the_exact_tip(
     contained = opened(root, "plan/contained")
     landed = commit_file(contained, "landed.txt")
     land(root, landed)
-    with pytest.raises(AdmissionError, match="proves contained; use maintenance cleanup"):
-        abandon(contained, landed)
-    assert member.exists() and contained.exists()
+    assert abandon(contained, landed)["status"] == "abandoned"
+    assert member.exists() and not contained.exists()
 
     unrelated = root.parent / "unrelated"
     unrelated.mkdir()
@@ -1506,18 +1529,18 @@ def test_delivery_sweeps_every_workspace_that_proves_its_outcome(repository):
         result = lifecycle.batch_deliver(batch, root, base, tip, message=operation_message())
     cleaned = result["cleanup"]
     assert isinstance(cleaned, dict) and cleaned["status"] == "cleaned"
-    assert not batch.exists() and not member.exists() and not sibling.exists()
+    assert not batch.exists() and not member.exists() and sibling.exists()
 
     assert removed_outcomes(cleaned["removed"], root) == {
         "plan/example": "delivered",
         "batch/example": "delivered",
-        "plan/sibling": "contained",
-        "batch/already-gone": "delivered",
     }
     retained = cleaned["retained"]
     assert isinstance(retained, list)
     assert {row["branch"]: row["reason"] for row in retained} == {
         "plan/pending": "not_contained",
+        "batch/already-gone": "not_delivered",
+        "plan/sibling": "not_delivered",
         "plan/fresh": "fresh_workspace",
         "plan/dirty": "dirty",
         "plan/busy": "active_runtime",
@@ -2257,11 +2280,15 @@ def test_cleanup_removes_delivered_branches_without_checkouts(
 ):
     root, _ = repository
     branch = f"{namespace}/gone"
-    tip = commit_file(root, "delivered.txt")
-    git_output(root, "push", "origin", "main")
-    git_output(root, "branch", branch, tip)
-    if registered:
-        ops.write_record(state_root(root), ops.WorkspaceRecord(1, branch, tip, "member"))
+    [member], deliver = delivery_round(root, "gone")
+    checkout = member if namespace == "change" else ops.workspace_destination(root, branch)
+    tip = git_output(checkout, "rev-parse", "HEAD")
+    git_output(root, "worktree", "lock", str(checkout))
+    deliver()
+    git_output(root, "worktree", "unlock", str(checkout))
+    git_output(root, "worktree", "remove", str(checkout))
+    if not registered:
+        ops.record_path(state_root(root), branch).unlink()
     git_output(root, "branch", "personal/keep", tip)
     result = (
         ops.cleanup(root, all_delivered=True)
@@ -2301,22 +2328,17 @@ def test_cleanup_keeps_unmerged_loose_branches_even_when_content_landed(reposito
     retained = result["retained"]
     assert isinstance(retained, list) and len(retained) == 1
     assert retained[0]["branch"] == "change/loose"
-    assert retained[0]["reason"] == ("git_refused" if contained else "not_contained")
+    assert retained[0]["reason"] == ("not_delivered" if contained else "not_contained")
     assert git_output(root, "rev-parse", "change/loose") == tip
     assert read_record(state_root(root), "change/loose").branch == "change/loose"
 
 
-def test_actual_worktrunk_cleanup_removes_both_worktree_and_branch(
-    repository, monkeypatch, tmp_path
-):
+def test_cleanup_removes_a_real_worktrunk_checkout_and_branch(repository, monkeypatch, tmp_path):
     root, _ = repository
     source = Path(__file__).resolve().parents[1]
     shutil.copy2(source / "mise.toml", root / "mise.toml")
     git_output(root, "add", "mise.toml")
     git_output(root, "commit", "-m", "declare host tools")
-    member = opened(root, "change/actual-removal")
-    commit_file(member, "landed.txt")
-    publish_member(root, member)
     monkeypatch.setenv("MISE_TRUSTED_CONFIG_PATHS", str(tmp_path))
     config = tmp_path / "worktrunk.toml"
     config.write_text("")
@@ -2329,6 +2351,10 @@ def test_actual_worktrunk_cleanup_removes_both_worktree_and_branch(
     monkeypatch.setattr(wt, "worktrunk", isolated_worktrunk)
     monkeypatch.setattr(wt, "run_tool", actual_run_tool)
 
+    [member], deliver = delivery_round(root, "actual-removal")
+    git_output(root, "worktree", "lock", str(member))
+    deliver()
+    git_output(root, "worktree", "unlock", str(member))
     result = ops.cleanup(root, branch="change/actual-removal")
 
     assert removed_outcomes(result["removed"]) == {"change/actual-removal": "delivered"}

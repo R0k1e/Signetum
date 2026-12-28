@@ -42,6 +42,8 @@ def test_final_and_delivery_publish_the_same_qualified_tree(tmp_path, combined):
     lifecycle.admit(batch, (member,), messages=operation_messages(1))
     tip = _git(batch, "rev-parse", "HEAD")
     base = _git(target, "rev-parse", "HEAD")
+    (target / ".git/info/exclude").write_text("*.local\n")
+    (member / "notes.local").write_text("private")
     message = write_operation_message(
         tmp_path, name="publication.txt", text="Merge the qualified batch.\n"
     )
@@ -79,6 +81,9 @@ def test_final_and_delivery_publish_the_same_qualified_tree(tmp_path, combined):
     assert [(item["branch"], item["outcome"]) for item in cleanup["removed"]] == [
         ("impl/member", "delivered")
     ]
+    saved = cleanup["removed"][0]["saved"]
+    assert saved["bytes"] == 7
+    assert (Path(saved["path"]) / "notes.local").read_text() == "private"
     assert [(item["branch"], item["reason"]) for item in cleanup["retained"]] == [
         ("batch/test", "active_runtime")
     ]

@@ -254,6 +254,20 @@ def record_path(root: Path, branch: str) -> Path:
     return root / WORKSPACE_DIRECTORY / f"{quote(branch, safe='')}.json"
 
 
+def write_local_json(path: Path, document: object) -> None:
+    """Publish complete local evidence before its corresponding filesystem effect."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    descriptor, temporary = tempfile.mkstemp(prefix="record-", dir=path.parent)
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+            stream.write(json.dumps(document, indent=2) + "\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, path)
+    finally:
+        Path(temporary).unlink(missing_ok=True)
+
+
 def write_record(root: Path, record: WorkspaceRecord) -> Path:
     """Write one workspace record, refusing to restate an existing base.
 
@@ -275,15 +289,7 @@ def write_record(root: Path, record: WorkspaceRecord) -> Path:
             if existing != record:
                 raise WorkspaceError("workspace already has a different recorded identity")
             return path
-        descriptor, temporary = tempfile.mkstemp(prefix="record-", dir=path.parent)
-        try:
-            with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
-                stream.write(json.dumps(record_document(record), indent=2) + "\n")
-                stream.flush()
-                os.fsync(stream.fileno())
-            os.replace(temporary, path)
-        finally:
-            Path(temporary).unlink(missing_ok=True)
+        write_local_json(path, record_document(record))
     return path
 
 
@@ -316,15 +322,7 @@ def advance_batch_base(root: Path, branch: str, previous: str, base: str) -> Non
             authorization=existing.authorization,
             engine=existing.engine,
         )
-        descriptor, temporary = tempfile.mkstemp(prefix="record-", dir=path.parent)
-        try:
-            with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
-                stream.write(json.dumps(asdict(advanced), indent=2) + "\n")
-                stream.flush()
-                os.fsync(stream.fileno())
-            os.replace(temporary, path)
-        finally:
-            Path(temporary).unlink(missing_ok=True)
+        write_local_json(path, asdict(advanced))
 
 
 def read_record(root: Path, branch: str) -> WorkspaceRecord:
@@ -386,21 +384,43 @@ def primary_worktree(repository: Path) -> Path:
     return root
 
 
-def branch_checkouts(repository: Path) -> tuple[tuple[str, Path, str], ...]:
-    """Read Git's own checkout listing without running Worktrunk.
+@dataclass(frozen=True)
+class Checkout:
+    path: Path
+    head: str
+    branch: str | None
+    locked: bool
+    primary: bool
 
-    Read-only views use this offline listing; removal still goes through the
-    Worktrunk inventory. A detached checkout is not a workspace.
-    """
+
+def checkout_inventory(repository: Path) -> tuple[Checkout, ...]:
+    """Git reports stale and locked registrations without entering their directories."""
     inventory = git_output(repository, "worktree", "list", "--porcelain", strip=False)
-    checkouts: list[tuple[str, Path, str]] = []
-    for block in inventory.split("\n\n"):
-        fields = dict(line.split(" ", 1) for line in block.splitlines() if " " in line)
-        branch = fields.get("branch", "")
-        if "worktree" in fields and "HEAD" in fields and branch.startswith("refs/heads/"):
-            path = Path(fields["worktree"]).resolve()
-            checkouts.append((branch.removeprefix("refs/heads/"), path, fields["HEAD"]))
+    checkouts = []
+    for index, block in enumerate(inventory.split("\n\n")):
+        fields = dict(line.partition(" ")[::2] for line in block.split("\n") if line)
+        if "worktree" not in fields:
+            continue
+        ref = fields.get("branch", "")
+        checkouts.append(
+            Checkout(
+                Path(fields["worktree"]),
+                fields.get("HEAD", ""),
+                ref.removeprefix("refs/heads/") if ref.startswith("refs/heads/") else None,
+                "locked" in fields,
+                index == 0,
+            )
+        )
     return tuple(checkouts)
+
+
+def branch_checkouts(repository: Path) -> tuple[tuple[str, Path, str], ...]:
+    """Read Git's own checkout listing without running Worktrunk."""
+    return tuple(
+        (item.branch, item.path.resolve(), item.head)
+        for item in checkout_inventory(repository)
+        if item.branch is not None
+    )
 
 
 @dataclass(frozen=True)
@@ -472,7 +492,14 @@ RETIRED_DIRECTORY = "retired"
 RETIRED_DETACHED = ".detached"
 
 
-def retire_record(root: Path, branch: str | None, tip: str, ending: dict[str, object]) -> Path:
+def retire_record(
+    root: Path,
+    branch: str | None,
+    tip: str,
+    ending: dict[str, object],
+    *,
+    removal_id: str | None = None,
+) -> Path:
     """Keep the removed workspace's identity and proven outcome, then retire its registration.
 
     The retirement record is machine-local evidence beside the registrations. It
@@ -489,6 +516,16 @@ def retire_record(root: Path, branch: str | None, tip: str, ending: dict[str, ob
     retired.mkdir(parents=True, exist_ok=True)
     with (root / WORKSPACE_DIRECTORY / "records.lock").open("a+b") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
+        if removal_id is not None and not fullmatch(r"[0-9a-f]{32}", removal_id):
+            raise WorkspaceError("invalid removal identity")
+        destination = retired / f"{removal_id}.json" if removal_id else None
+        if destination is not None and destination.exists():
+            previous = json.loads(destination.read_text())
+            if previous.get("branch") != branch or previous.get("tip") != tip:
+                raise WorkspaceError("retirement identity changed")
+            if path is not None:
+                path.unlink(missing_ok=True)
+            return destination
         try:
             record: dict[str, object] | None = (
                 record_document(read_record(root, branch)) if branch is not None else None
@@ -504,16 +541,14 @@ def retire_record(root: Path, branch: str | None, tip: str, ending: dict[str, ob
             "retired_at": moment.isoformat(),
             **ending,
         }
-        descriptor, temporary = tempfile.mkstemp(
-            prefix=f"{moment.strftime('%Y%m%dT%H%M%S%fZ')}-", suffix=".json", dir=retired
-        )
-        with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
-            stream.write(json.dumps(document, indent=2, sort_keys=True) + "\n")
-            stream.flush()
-            os.fsync(stream.fileno())
+        if destination is None:
+            destination = (
+                retired / f"{moment.strftime('%Y%m%dT%H%M%S%fZ')}-{os.urandom(8).hex()}.json"
+            )
+        write_local_json(destination, document)
         if path is not None:
             path.unlink(missing_ok=True)
-    return Path(temporary)
+    return destination
 
 
 def known_workspaces(repository: Path) -> list[tuple[WorkspaceRecord, str]]:
