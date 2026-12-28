@@ -89,21 +89,16 @@ With the owner's delivery authorization, run `queue --actor <owner> --source
 delivery checkout; it is the default way to deliver. Each pass opens a batch with
 every member whose tip passed ready, skips and reports a member whose admission
 conflicts or is refused, runs `final --deliver`, admits members that pass ready
-during that final into the next batch and runs cleanup; remaining members stay on
+during that final into the next batch. Remaining members stay on
 their tip. `--once` stops after one pass; otherwise it repeats until stopped. It never
 infers authority or runs ready. Without the queue, run the
 same operations by hand: whenever admitted members exist and no final is running,
 run final and deliver; members that pass ready meanwhile open the next batch. Never
 hold ready members for a planned set. A worker leaves a workspace only with every
 change committed. `status` lists stalled member workspaces.
-Every workspace ends delivered, contained (its content already reached the
-delivery branch) or abandoned. Publication leaves workspaces in place and reports
-cleanup as pending. `maintenance cleanup --all-delivered` removes the first two;
-its sweep also recovers delivered or contained local
-`change/*` and `batch/*` branches whose worktrees are already gone, subject to
-non-forced Git deletion. `maintenance cleanup --branch <branch>` selects one.
-Git refusals retain the branch with a diagnostic. `status` lists what each open
-workspace proves. Use
+Delivery finishes with [workspace cleanup](references/delivery-recovery.md#workspace-cleanup).
+Inspect `cleanup.removed` and `cleanup.retained` for outcomes and reasons.
+`status` lists what each open workspace proves. Use
 `maintenance workspace-abandon`, or `branch-abandon` for a branch without a checkout,
 only with the owner's actual confirmation of that tip. You may run it yourself with
 `--source` citing where the owner confirmed it, such as this conversation; never infer
@@ -184,7 +179,7 @@ receipts without that binding require a fresh final. Show the generated final
 review before delivery when authorization is still missing. With explicit prior
 delivery authorization, `final --deliver --target <worktree> --actor <owner>
 --source <authorization> --message-file <path>` validates then publishes through the same owner.
-Cleanup is a separate maintenance operation, not a publication prerequisite. Human acceptance
+Human acceptance
 requires its own evidence. The maintained source is [Signetum](https://github.com/R0k1e/Signetum).
 
 Operate consumer repositories through the installed Skill launcher, for example

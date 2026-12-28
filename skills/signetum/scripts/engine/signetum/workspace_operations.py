@@ -16,6 +16,7 @@ from signetum import worktrunk as wt
 from signetum.commit_check import activate_commit_check, install_commit_check
 from signetum.git import git_output, immutable_git_reads, repository_path, run_git
 from signetum.manifest import UnsupportedManifestError, load_manifest, parse_manifest
+from signetum.operation_cli import error_category
 from signetum.operation_records import (
     MergeOutcome,
     OperationIntent,
@@ -24,13 +25,14 @@ from signetum.operation_records import (
     require_project_commit_message,
     retire_pending_operations,
 )
-from signetum.operations import AdmissionError, InfrastructureError, MergeConflict
+from signetum.operations import AdmissionError, CleanupError, InfrastructureError, MergeConflict
 from signetum.policy import delivery_policy
 from signetum.preparation import PreparationResult, prepare_workspace
 from signetum.provenance import attested_base, members_and_plans
 from signetum.stacking import branch_tip, held_parent_tip, is_ancestor, stacked_parent
 from signetum.synchronization import recognize_sync
 from signetum.validation.prepared import PreparedEnvironments
+from signetum.validation.process_observation import working_directories
 from signetum.validation.repository import RepositoryValidationAdapter, configured_validation
 from signetum.workspaces import (
     BatchAuthorization,
@@ -38,6 +40,7 @@ from signetum.workspaces import (
     DetachedCheckout,
     WorkspaceError,
     WorkspaceRecord,
+    batch_held,
     branch_checkouts,
     branch_name,
     detached_checkouts,
@@ -514,6 +517,7 @@ def removal(
     workspace: wt.WorkspaceIdentity,
     delivered_tip: str,
     protected: frozenset[Path],
+    occupied: set[Path],
     *,
     expected_tip: str | None = None,
     discard: bool = False,
@@ -523,6 +527,10 @@ def removal(
 
     if workspace.path.resolve() in protected:
         return {"reason": "protected"}
+    if batch_held(repository, workspace.branch):
+        return {"reason": "batch_held"}
+    if workspace.path in occupied:
+        return {"reason": "active_runtime"}
     reason = _runtime_reason(workspace)
     if reason:
         return {"reason": reason}
@@ -683,12 +691,34 @@ def cleanup(
         raise AdmissionError("cleanup selector names no registered workspace or Signetum branch")
     removed: list[dict[str, object]] = []
     retained: list[dict[str, str]] = []
-    for item in selected:
-        ending = removal(
-            repository, item, published, protected, discard=discard, require_record=all_delivered
-        )
-        _settle(repository, item, ending, removed, retained, discard=discard)
-    _settle_loose_branches(repository, loose, published, removed, retained)
+    try:
+        occupied = {parent for path in working_directories() for parent in (path, *path.parents)}
+        for item in selected:
+            ending = removal(
+                repository,
+                item,
+                published,
+                protected,
+                occupied,
+                discard=discard,
+                require_record=all_delivered,
+            )
+            _settle(repository, item, ending, removed, retained, discard=discard)
+        _settle_loose_branches(repository, loose, published, removed, retained)
+    except Exception as error:
+        status, expected = error_category(error)
+        settled = {row["branch"] for row in (*removed, *retained)}
+        for item in selected:
+            if item.branch not in settled:
+                retained.append(
+                    {"branch": item.branch, "worktree": str(item.path), "reason": str(error)}
+                )
+        for name, _ in loose:
+            if name not in settled:
+                retained.append({"branch": name, "reason": str(error)})
+        raise CleanupError(
+            str(error), status, expected, {"removed": removed, "retained": retained}
+        ) from error
     return {
         "status": "cleaned",
         "remote": published,
@@ -696,6 +726,23 @@ def cleanup(
         "retained": retained,
         "elapsed_seconds": perf_counter() - started,
     }
+
+
+def cleanup_after_delivery(repository: Path) -> dict[str, object]:
+    """A published commit survives even a refusal before inventory is available."""
+    try:
+        return cleanup(repository, all_delivered=True)
+    except Exception as error:
+        status, expected = error_category(error)
+        progress = error.progress if isinstance(error, CleanupError) else {}
+        return {
+            "status": status.value,
+            "cause": str(error),
+            "expected": expected,
+            "removed": [],
+            "retained": [],
+            **progress,
+        }
 
 
 _COMMIT = r"(?:[0-9a-f]{40}|[0-9a-f]{64})"

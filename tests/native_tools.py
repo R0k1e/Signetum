@@ -12,11 +12,8 @@ from signetum.operations import InfrastructureError
 from signetum.workspaces import branch_name
 
 
-def patch_native_tools(root: Path, patch: Callable[..., None]) -> None:
-    """Replace Worktrunk and commit verdicts with native Git for the repository at ``root``.
-
-    ``patch`` is ``monkeypatch.setattr`` in tests and ``setattr`` in an operation process.
-    """
+def patch_worktrunk(root: Path, patch: Callable[..., None]) -> None:
+    """Use native Git for Worktrunk effects in the disposable repository."""
 
     def native_worktrunk(repository, arguments, *, json_output=False):
         del json_output
@@ -72,6 +69,13 @@ def patch_native_tools(root: Path, patch: Callable[..., None]) -> None:
             }
         ]
 
+    patch(wt, "worktrunk", native_worktrunk)
+
+
+def patch_native_tools(root: Path, patch: Callable[..., None]) -> None:
+    """Replace Worktrunk, preparation and commit verdicts for lightweight scenarios."""
+    patch_worktrunk(root, patch)
+
     def native_preparation(repository, command, **kwargs):
         result = subprocess.run(  # noqa: S603 -- the fixture's declared command
             command,
@@ -87,7 +91,6 @@ def patch_native_tools(root: Path, patch: Callable[..., None]) -> None:
             )
         return result
 
-    patch(wt, "worktrunk", native_worktrunk)
     patch(wt, "run_tool", native_preparation)
     # These lightweight scenarios simulate an older runtime without local verdicts.
     patch(

@@ -3,6 +3,11 @@
 This file records user-visible Signetum releases. Earlier RepoSeal entries retain
 their original release history. Git and accepted change records retain reasoning.
 
+## Unreleased
+
+- Delivery now runs the all-delivered cleanup once and reports removals and
+  retention reasons. A cleanup failure leaves the delivery successful.
+
 ## 0.14.3 - 2026-12-24
 
 - The work and validation reference now asks for a task branch that names what

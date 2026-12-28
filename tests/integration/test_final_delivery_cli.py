@@ -1,6 +1,7 @@
 """Final and publication compose through the same explicit public CLI."""
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -17,12 +18,16 @@ pytestmark = pytest.mark.usefixtures("consumer_engine")
 def _cli(repository, *arguments):
     invoke = (
         "from signetum import runtime_identity; "
+        "from native_tools import patch_worktrunk; "
+        "from pathlib import Path; "
+        "patch_worktrunk(Path.cwd().parent / 'repository', setattr); "
         "runtime_identity.engine_source = lambda repository: 'skill'; "
         "from signetum.cli import app; app()"
     )
     return subprocess.run(  # noqa: S603 -- public CLI in an owned disposable repository
         [sys.executable, "-c", invoke, *arguments],
         cwd=repository,
+        env={**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[1])},
         capture_output=True,
         text=True,
         check=False,
@@ -69,13 +74,20 @@ def test_final_and_delivery_publish_the_same_qualified_tree(tmp_path, combined):
     assert delivered.returncode == 0, delivered.stdout + delivered.stderr
     result = json.loads(delivered.stdout)
     assert result["outcome"] == "delivered"
-    assert result["cleanup"]["status"] == "pending"
+    cleanup = result["cleanup"]
+    assert cleanup["status"] == "cleaned"
+    assert [(item["branch"], item["outcome"]) for item in cleanup["removed"]] == [
+        ("impl/member", "delivered")
+    ]
+    assert [(item["branch"], item["reason"]) for item in cleanup["retained"]] == [
+        ("batch/test", "active_runtime")
+    ]
     landed = _git(target, "rev-parse", "HEAD")
     assert _git(target, "rev-parse", f"{landed}^{{tree}}") == _git(
         batch, "rev-parse", f"{tip}^{{tree}}"
     )
     assert _git(target, "show", "-s", "--format=%P", landed).split() == [base, tip]
-    assert batch.is_dir() and member.is_dir()
+    assert batch.is_dir() and not member.exists()
     if combined:
         receipt = json.loads(Path(result["validation"]["final_receipt"]).read_text())
         assert receipt["delivery_authorization"]["actor"] == "Repository owner"

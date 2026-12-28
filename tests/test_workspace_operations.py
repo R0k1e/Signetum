@@ -3,6 +3,7 @@
 import argparse
 import json
 import shutil
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -746,7 +747,8 @@ def test_validated_delivery_keeps_active_runtime_until_cleanup_from_another_chec
     with monkeypatch.context() as context:
         context.setattr(ops, "__file__", str(member / "active-runtime.py"))
         result = lifecycle.batch_deliver(batch, root, base, tip, message=operation_message())
-        cleaned = ops.cleanup(root, all_delivered=True)
+        cleaned = result["cleanup"]
+        assert isinstance(cleaned, dict)
     delivered = git_output(root, "rev-parse", "HEAD")
     assert result["remote"] == delivered
     assert git_output(root, "show", "-s", "--format=%P", delivered).split() == [base, tip]
@@ -1288,7 +1290,7 @@ def test_detached_checkout_with_submodules_is_removed_only_without_unkept_work(
     assert snapshot not in _leftovers(root, monkeypatch, capsys)
 
 
-def test_separate_cleanup_sweeps_every_workspace_that_proves_its_outcome(repository):
+def test_delivery_sweeps_every_workspace_that_proves_its_outcome(repository):
     root, _ = repository
     base = git_output(root, "rev-parse", "HEAD")
     sibling = opened(root, "plan/sibling")
@@ -1316,12 +1318,21 @@ def test_separate_cleanup_sweeps_every_workspace_that_proves_its_outcome(reposit
     tip = final["source"]
     assert isinstance(tip, str)
 
+    busy = opened(root, "plan/busy")
+    git_output(busy, "cherry-pick", landed)
+    dirty = opened(root, "plan/dirty")
+    git_output(dirty, "cherry-pick", landed)
+    (dirty / "unsaved").write_text("work")
     git_output(root, "branch", "batch/already-gone", base)
-    result = lifecycle.batch_deliver(batch, root, base, tip, message=operation_message())
-    pending_cleanup = result["cleanup"]
-    assert isinstance(pending_cleanup, dict) and pending_cleanup["status"] == "pending"
-    assert batch.exists() and member.exists() and sibling.exists()
-    cleaned = ops.cleanup(root, all_delivered=True)
+    with subprocess.Popen(  # noqa: S603 -- hold the fixture checkout until stdin closes
+        [sys.executable, "-c", "import sys; sys.stdin.read()"],
+        cwd=busy,
+        stdin=subprocess.PIPE,
+    ):
+        result = lifecycle.batch_deliver(batch, root, base, tip, message=operation_message())
+    cleaned = result["cleanup"]
+    assert isinstance(cleaned, dict) and cleaned["status"] == "cleaned"
+    assert not batch.exists() and not member.exists() and not sibling.exists()
 
     assert removed_outcomes(cleaned["removed"], root) == {
         "plan/example": "delivered",
@@ -1334,8 +1345,11 @@ def test_separate_cleanup_sweeps_every_workspace_that_proves_its_outcome(reposit
     assert {row["branch"]: row["reason"] for row in retained} == {
         "plan/pending": "not_contained",
         "plan/fresh": "fresh_workspace",
+        "plan/dirty": "dirty",
+        "plan/busy": "active_runtime",
     }
-    assert pending.exists() and fresh.exists()
+    assert pending.exists() and fresh.exists() and busy.exists()
+    assert (dirty / "unsaved").read_text() == "work"
 
 
 def test_status_lists_each_workspace_with_the_outcome_it_proves(repository):

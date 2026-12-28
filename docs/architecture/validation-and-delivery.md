@@ -160,7 +160,7 @@ selects a staged conflict resolution from a temporary detached checkout of its m
 | `batch-admit --batch path --member path ... --message-file path ...` | Merge captured qualified tips, prepare and run the batch gate covering the admitted selection. One message file is required for each member. |
 | `batch-continue --batch path [--message-file path]` | Check resolved conflict state and its selection before completing its merge, then admit the members a conflicted admission left pending. The message was frozen when the operation started; a supplied file must match it. A failed gate leaves the merge continuable and the batch base unadvanced; admission refuses while the batch tip is a synchronization whose merged base the record has not reached. |
 | `final [--deliver --target path --actor owner --source authorization --message-file path]` | Reconcile and validate a frozen batch; emit source-bound receipt, review and versioned publication binding. Explicit delivery options publish through the same delivery owner only after success and require the publication message file. |
-| `batch-deliver source target expected-base expected-tip --message-file path` | Verify the lightweight publication binding and publish the exact candidate. `source` and `target` are existing worktree directories; the base and tip are full commits. Confirm remote identity before moving target; report cleanup pending. |
+| `batch-deliver source target expected-base expected-tip --message-file path` | Verify the lightweight publication binding and publish the exact candidate. `source` and `target` are existing worktree directories; the base and tip are full commits. Confirm remote identity, advance the target and finish with workspace cleanup. |
 
 Scope comes from actual committed paths and immutable registrations, never a
 trailer inventing ownership. A member also owns each change package whose
@@ -283,9 +283,8 @@ withdrawing a conflicting merge and naming the resolutions. It synchronizes a ba
 branch has passed, then runs `final --deliver`; while final runs it gathers members
 that pass ready into a next batch on the same base. A passing final whose
 publication fails is retried through `batch-deliver` with bounded doubling delays.
-After delivery it runs `cleanup --all-delivered`; remaining members stay on their
-tip with their ready evidence, since synchronization would void it. The queue never
-runs ready.
+The queue finishes cleanup from the target after the batch process exits.
+Remaining members keep their tips and ready evidence. The queue never runs ready.
 A tip whose gate or final failed is not qualified again.
 
 `signetum/queue/lock` admits one queue per repository. `signetum/queue/state.json`
@@ -509,7 +508,7 @@ tip is an ancestor of the fetched delivery branch, and contained when every
 non-merge commit outside that branch is patch-equivalent to one inside it and no
 merge outside it has a dense combined diff, or when every path it changed since
 the merge base has the same content there. Cleanup protects delivery,
-user-selected and active-runtime checkouts, fresh bases, dirty or staged state,
+user-selected and active-runtime checkouts, held batches, fresh bases, dirty or staged state,
 open operations and uncontained or advanced tips. Explicit discard never removes
 a changed index and needs an explicit selector. `workspace-abandon` removes only
 uncontained work, including a checkout created outside Signetum, and
@@ -533,11 +532,9 @@ and unkept submodule commits; only after those checks does it run
 `git worktree remove`, forcing only for submodules or a confirmed discard. Each removal retires the registration and writes a
 retirement record with tip, outcome and proof under `signetum/retired`; a
 detached checkout's record, under `signetum/retired/.detached`, keeps its path,
-HEAD and reachability. An
-`active_runtime` checkout can be removed from another checkout after the
-invoking process finishes. There is no background deletion, readiness cleanup or
-new public lifecycle operation. Status reads the last fetched delivery branch;
-cleanup fetches again before it removes anything.
+HEAD and reachability. Cleanup protects checkouts containing a visible process
+working directory. Status reads the last fetched delivery branch; cleanup fetches
+again before it removes anything.
 
 Status also derives `stalled_workspaces` offline from Git and the workspace
 records (`stalled_workspaces`): a registered member holding uncommitted changes
@@ -547,10 +544,10 @@ minutes (default 60) after opening. The report is advisory, stores nothing and
 never blocks; batches and the delivery branch are not listed. `leftovers` stays
 the view of checkouts created outside Signetum.
 
-Publication leaves workspaces in place and returns `cleanup.status = pending`
-with the existing maintenance command. Cleanup is a separate outcome; its
-failure cannot change successful publication or its remote identity. No cleanup
-queue or background deletion process is introduced.
+The completed publication proof and the advanced local target precede the
+foreground `--all-delivered` sweep. Delivery reports the maintenance result
+under `cleanup`, including confirmed removals, retained work and any failure
+cause. An interrupted sweep can be repeated independently.
 
 Cleanup `--all-delivered` and cleanup `--branch` also select
 local `change/*` and `batch/*` branches with no registered checkout, independently

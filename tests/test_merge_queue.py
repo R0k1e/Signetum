@@ -123,6 +123,9 @@ def test_queue_delivers_ready_members_round_by_round(repository):
     # Remaining members stay on their tip; nothing is synchronized after delivery.
     assert "synchronized" not in first and "sync_conflicts" not in first
     assert {"batch/alpha", "change/alpha", "change/charlie"} <= set(first["cleanup"]["removed"])
+    assert {row["branch"]: row["reason"] for row in first["cleanup"]["retained"]}[
+        "change/bravo"
+    ] == "not_contained"
     assert (root / "shared.txt").read_text() == "alpha"
     assert (root / "charlie.txt").is_file()
     assert not alpha.exists() and not charlie.exists()
@@ -234,6 +237,8 @@ def test_a_failed_publication_is_retried_without_another_final(repository):
     assert report["publication_attempts"] == 1
     assert calls.count("final") == 1
     assert calls.count("batch-deliver") == 1
+    assert calls.count("cleanup") == 1
+    assert set(report["cleanup"]["removed"]) == {"batch/alpha", "change/alpha"}
     assert (root / "alpha.txt").is_file()
 
 

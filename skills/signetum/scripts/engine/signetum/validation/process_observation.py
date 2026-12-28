@@ -384,6 +384,20 @@ def _process_pids() -> tuple[int, ...]:
     raise ProcessObservationUnavailable(f"unsupported process observation host: {sys.platform}")
 
 
+def working_directories() -> set[Path]:
+    """Snapshot visible working directories without inspecting process environments."""
+    paths = set()
+    for pid in _process_pids():
+        if pid == os.getpid():
+            continue
+        try:
+            paths.add(process_cwd(pid))
+        except OSError:
+            # A process can exit or be inaccessible to this user.
+            continue
+    return paths
+
+
 def observe_owned_processes(
     owner: str, session: int, scratch: ScratchRoot | None = None
 ) -> OwnershipScan:

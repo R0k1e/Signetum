@@ -59,7 +59,8 @@ PLACEHOLDERS = frozenset({"operation", "member", "members", "batch", "subject"})
 _PROGRAM = (
     "import sys; from importlib import import_module; p = sys.argv.pop(1); "
     "p and sys.path.insert(0, p); m = import_module('signetum.' + sys.argv.pop(1)); "
-    "raise SystemExit(m.main(sys.argv[1:]))"
+    "run = m.queue_main if m.__name__ == 'signetum.lifecycle' else m.main; "
+    "raise SystemExit(run(sys.argv[1:]))"
 )
 STATE_SCHEMA = 1
 
@@ -1002,11 +1003,14 @@ class Queue:
 
         state["phase"] = "delivered"
         self._save(state)
-        _, delivered = fresh_delivery(self.repository)
         report.fields["batch"] = str(batch.path)
         report.fields["batch_branch"] = batch.branch
         report.fields["delivery"] = {
-            "delivery_commit": (delivery or {}).get("delivery_commit", delivered),
+            "delivery_commit": (
+                delivery["delivery_commit"]
+                if delivery is not None
+                else fresh_delivery(self.repository)[1]
+            ),
             "members": list(
                 dict.fromkeys(
                     str(item.get("member"))
@@ -1016,9 +1020,17 @@ class Queue:
                 )
             ),
         }
-        cleanup = self._run(self.settings.target, "maintenance", ["cleanup", "--all-delivered"])
+        try:
+            cleanup = self._run(self.settings.target, "maintenance", ["cleanup", "--all-delivered"])
+        except (OperationError, OSError) as error:
+            status, expected = error_category(error)
+            cleanup = Step(
+                EXIT_CODES[status],
+                {"status": status.value, "cause": str(error), "expected": expected},
+            )
         report.fields["cleanup"] = {
-            "status": cleanup.status,
+            "status": cleanup.document.get("outcome") if cleanup.passed else cleanup.status,
+            "retained": cleanup.document.get("retained", []),
             "removed": [
                 item.get("branch")
                 for item in _items(cleanup.document.get("removed"))

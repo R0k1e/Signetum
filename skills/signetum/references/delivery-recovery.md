@@ -109,28 +109,29 @@ A modern publication resumes only when the pending or completed operation alread
 matches the caller message, parents and tree. An old publication resumes only
 when that commit is explicit legacy evidence. An unrelated commit with the same
 tree does not become a new operation. Never substitute force-push, history
-rewriting or ad-hoc cleanup. If delivery
-retains an `active_runtime` checkout, finish the operation, switch to the delivery
-checkout and use its declared cleanup utility to remove that now-unused checkout.
+rewriting or ad-hoc cleanup.
 
 When the owner already authorized publication, run `final --deliver --target
 <delivery-worktree> --actor <owner> --source <authorization> --message-file <path>`.
-It records that
-authority, completes the same full final, and calls the same publication owner
-only after success. Missing authorization is refused before validation starts.
+It records that authority, completes the same full final and calls the same
+publication owner only after success. Missing authorization is refused before validation starts.
 Separate final and delivery remain available when the review is needed first.
 The push guard checks Git's negotiated old OID and preserves configured hooks;
 receive-pack then rejects a competing update atomically without a forced push.
+
+## Workspace cleanup
+
+After confirming publication and advancing the local target, delivery runs
+`maintenance cleanup --all-delivered` once. The result reports removals and
+retentions with their reasons under `cleanup`. Failure or refusal reports its
+cause there and leaves delivery successful. Repeat the command from the target
+after an interruption or when a retained checkout is no longer in use.
 
 Every workspace ends in exactly one proven outcome. Delivered: its tip is in the
 delivery branch. Contained: it is clean and its content already reached the
 delivery branch another way, because each commit outside it is patch-equivalent
 to a delivery commit with no merge resolution of its own, or each path it changed
-already has its content there. Publication returns immediately with `cleanup.status`
-set to `pending`; it does not remove workspaces. Run `maintenance cleanup
---all-delivered` separately to remove proven workspaces and list the rest with
-the reason they stay. A cleanup failure has its own verdict and cannot undo or
-change a successful publication. The sweep also finds local `change/*` and
+already has its content there. The sweep also finds local `change/*` and
 `batch/*` branches without a registered worktree, even when their workspace
 record is gone. Use
 `maintenance cleanup --branch batch/<task>` to select one such branch. Cleanup
@@ -141,8 +142,9 @@ removed branch appears in `removed`, without a `worktree` field for a branch-onl
 removal. An empty all-delivered sweep succeeds without removing anything. Other loose branch
 names and branches still registered to any checkout are excluded from this
 branch-only sweep.
-Uncommitted work, an open Git operation, a fresh base or any uncontained content
-always stays. `status` lists each open workspace with the outcome it proves.
+A running worker, uncommitted work, an open Git operation, a fresh base or
+uncontained content keeps the workspace in place. `status` lists the outcome
+each open workspace proves.
 Abandoned: only for work the owner decides to drop, run
 `maintenance workspace-abandon <worktree> <confirmed-tip> --actor <owner> --source <confirmation> --reason <why>`
 with the owner's actual confirmation of that exact full commit; never infer it.
@@ -263,8 +265,8 @@ Each pass:
    runs `final --deliver`. While final runs, members that pass ready open the next
    batch on the same base. When final passed and publication failed, it retries
    `batch-deliver` with doubling delays, without rerunning final.
-5. After delivery, runs `maintenance cleanup --all-delivered`. Remaining members
-   stay on their tip and keep their ready evidence; the next pass admits them.
+5. Finishes [delivery cleanup](#workspace-cleanup) from the target after the
+   batch process exits. Remaining members keep their tips and ready evidence.
 
 `--once` stops after one pass; otherwise passes repeat every `--interval` seconds
 (default 60), and immediately after a delivery. The next pass delivers a batch the
