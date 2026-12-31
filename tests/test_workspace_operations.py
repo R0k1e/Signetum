@@ -843,7 +843,9 @@ def test_cleanup_keeps_both_versions_when_a_saved_name_is_reused(repository, mon
     assert (original / private.name).read_text() == "original"
 
     (member / "seed.txt").write_text(git_output(member, "show", "HEAD:seed.txt", strip=False))
-    [removed] = ops.cleanup(root, branch="change/rewritten")["removed"]
+    rows = ops.cleanup(root, branch="change/rewritten")["removed"]
+    assert isinstance(rows, list)
+    [removed] = rows
     assert removed["previous_saved"] == [retained["saved"]]
     assert (original / private.name).read_text() == "original"
     current = Path(removed["saved"]["path"])
@@ -964,7 +966,9 @@ def test_cleanup_reports_a_missing_detached_checkout_without_adopting_it(reposit
     result = ops.cleanup(root, all_delivered=True)
 
     assert result["removed"] == []
-    [retained] = result["retained"]
+    rows = result["retained"]
+    assert isinstance(rows, list)
+    [retained] = rows
     assert retained["branch"] is None
     assert retained["worktree"] == str(detached)
     assert "git worktree prune --dry-run" in retained["reason"]
@@ -992,7 +996,9 @@ def test_cleanup_refuses_a_redirected_storage_root(repository):
     assert private.read_text() == "private"
     assert not list(outside.iterdir())
     storage.unlink()
-    [removed] = ops.cleanup(root, branch="change/redirected")["removed"]
+    rows = ops.cleanup(root, branch="change/redirected")["removed"]
+    assert isinstance(rows, list)
+    [removed] = rows
     assert (Path(removed["saved"]["path"]) / private.name).read_text() == "private"
 
 
@@ -1019,13 +1025,17 @@ def test_cleanup_refuses_a_damaged_recovery_key_without_following_it(repository,
 
     result = ops.cleanup(root, branch="change/damaged-key")
     assert result["removed"] == []
-    [retained] = result["retained"]
+    rows = result["retained"]
+    assert isinstance(rows, list)
+    [retained] = rows
     assert "cleanup intent" in retained["reason"]
     assert "storage key" in retained["diagnostic"]
     assert private.read_text() == "keep"
 
     intent.write_text(original)
-    [removed] = ops.cleanup(root, branch="change/damaged-key")["removed"]
+    rows = ops.cleanup(root, branch="change/damaged-key")["removed"]
+    assert isinstance(rows, list)
+    [removed] = rows
     assert (Path(removed["saved"]["path"]) / private.name).read_text() == "keep"
 
 
