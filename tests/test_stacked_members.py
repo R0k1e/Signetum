@@ -211,9 +211,8 @@ def test_final_review_names_the_chain_and_delivery_removes_it(repository):
         str(final["source"]),
         message=operation_message(),
     )
-    assert delivered["cleanup"]["status"] == "pending"
-    cleaned = ops.cleanup(root, all_delivered=True)
-    removed_rows = cleaned["removed"]
+    assert delivered["cleanup"]["status"] == "cleaned"
+    removed_rows = delivered["cleanup"]["removed"]
     assert isinstance(removed_rows, list)
     removed = {item["branch"]: item for item in removed_rows}
     assert removed[PARENT]["tip"] == parent_tip and removed[CHILD]["tip"] == child_tip

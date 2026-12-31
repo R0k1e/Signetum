@@ -59,7 +59,8 @@ PLACEHOLDERS = frozenset({"operation", "member", "members", "batch", "subject"})
 _PROGRAM = (
     "import sys; from importlib import import_module; p = sys.argv.pop(1); "
     "p and sys.path.insert(0, p); m = import_module('signetum.' + sys.argv.pop(1)); "
-    "raise SystemExit(m.main(sys.argv[1:]))"
+    "run = m.queue_main if m.__name__ == 'signetum.lifecycle' else m.main; "
+    "raise SystemExit(run(sys.argv[1:]))"
 )
 STATE_SCHEMA = 1
 
@@ -416,6 +417,11 @@ class Queue:
     def _pass(self, report: Report) -> Report:
         state = self._state()
         _, delivered = fresh_delivery(self.repository)
+        delivery = state.get("delivery")
+        if state.get("phase") == "delivered" and isinstance(delivery, dict):
+            report.fields["resumed"] = True
+            report.fields.update(delivery)
+            return self._finish_cleanup(report, state)
         workspaces = self._workspaces()
         batch = self._own(state, "batch_branch", workspaces)
         if batch is not None and self._delivered(batch, delivered):
@@ -1000,13 +1006,14 @@ class Queue:
         evidence.
         """
 
-        state["phase"] = "delivered"
-        self._save(state)
-        _, delivered = fresh_delivery(self.repository)
         report.fields["batch"] = str(batch.path)
         report.fields["batch_branch"] = batch.branch
         report.fields["delivery"] = {
-            "delivery_commit": (delivery or {}).get("delivery_commit", delivered),
+            "delivery_commit": (
+                delivery["delivery_commit"]
+                if delivery is not None
+                else fresh_delivery(self.repository)[1]
+            ),
             "members": list(
                 dict.fromkeys(
                     str(item.get("member"))
@@ -1016,9 +1023,36 @@ class Queue:
                 )
             ),
         }
-        cleanup = self._run(self.settings.target, "maintenance", ["cleanup", "--all-delivered"])
+        state["phase"] = "delivered"
+        state["delivery"] = {
+            key: report.fields[key] for key in ("batch", "batch_branch", "delivery")
+        }
+        self._save(state)
+        return self._finish_cleanup(report, state)
+
+    def _finish_cleanup(self, report: Report, state: dict[str, object]) -> Report:
+        try:
+            cleanup = self._run(self.settings.target, "maintenance", ["cleanup", "--all-delivered"])
+        except (OperationError, OSError) as error:
+            status, expected = error_category(error)
+            cleanup = Step(
+                EXIT_CODES[status],
+                {"status": status.value, "cause": str(error), "expected": expected},
+            )
         report.fields["cleanup"] = {
-            "status": cleanup.status,
+            "status": cleanup.document.get("outcome") if cleanup.passed else cleanup.status,
+            "retained": cleanup.document.get("retained", []),
+            **({"hint": cleanup.document["hint"]} if "hint" in cleanup.document else {}),
+            "previous_saved": {
+                item["branch"]: item["previous_saved"]
+                for item in _items(cleanup.document.get("removed"))
+                if isinstance(item, dict) and "previous_saved" in item
+            },
+            "saved": {
+                item["branch"]: item["saved"]
+                for item in _items(cleanup.document.get("removed"))
+                if isinstance(item, dict) and "saved" in item
+            },
             "removed": [
                 item.get("branch")
                 for item in _items(cleanup.document.get("removed"))

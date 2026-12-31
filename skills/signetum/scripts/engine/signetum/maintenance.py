@@ -66,7 +66,7 @@ def _parser() -> argparse.ArgumentParser:
     clean.add_argument(
         "--all-delivered",
         action="store_true",
-        help="Sweep proven workspaces and loose Signetum branches; Git may refuse branch deletion.",
+        help="Sweep published batches and their admitted members. Git may refuse branch deletion.",
     )
     clean.add_argument("--protected-worktree", type=Path, action="append", default=[])
     clean.add_argument("--discard", action="store_true")
@@ -84,7 +84,7 @@ def _parser() -> argparse.ArgumentParser:
     abandon = commands.add_parser(
         "workspace-abandon",
         description=(
-            "Remove a workspace that is neither delivered nor contained, or a detached "
+            "Remove a workspace without delivery proof, or a detached "
             "linked worktree, only with the owner's actual confirmation of its exact tip. "
             "Submodules must hold no commits their superproject or remotes do not keep. "
             "An Agent may run it, naming the "

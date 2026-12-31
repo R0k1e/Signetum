@@ -38,7 +38,7 @@ an unpublished development worktree is not an installable public revision.
 
 Host execution needs Git 2.7 or newer for Signetum's own commands, Mise and
 Python 3.12+; setup selects uv and a pinned Worktrunk 0.74 through Mise, so your
-project provides neither. Cleanup through Worktrunk needs Git 2.17. Worktrunk
+project provides neither. Workspace cleanup needs Git 2.17. Worktrunk
 0.75 or newer would need Git 2.43. Your application's language and test
 framework stay unchanged. The agent reports and resolves required setup before
 promising a usable workspace. You do not copy a template over the project.
@@ -76,6 +76,13 @@ The result names the exact commit, checks, outstanding issues and readiness.
 A diagnostic retry does not clear an original failure. When you want to deliver,
 request integration and full validation, then review the generated delivery
 result before authorizing delivery.
+
+Delivery and the queue run [workspace cleanup](skills/signetum/references/delivery-recovery.md#workspace-cleanup).
+Use `git worktree lock <path>` before delivery to keep a checkout. Cleanup
+removes published batches and their admitted members at the exact delivered
+tips. Ignored data outside declared reproducible paths and caches moves to
+`signetum/saved` under the Git common directory. The result names its location
+and size.
 
 The [documentation map](docs/README.md) routes configuration and operation details.
 

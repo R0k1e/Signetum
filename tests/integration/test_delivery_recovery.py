@@ -8,10 +8,10 @@ from shutil import which
 
 import pytest
 from change_fixtures import approve_change
+from native_tools import patch_worktrunk
 from operation_messages import operation_message
 from signetum import lifecycle
 from signetum import workspace_operations as workspace_ops
-from signetum import worktrunk as wt
 from signetum.execution_review import execution_review_inputs
 from signetum.manifest import load_manifest
 from signetum.operation_records import commit_message, load_index
@@ -20,6 +20,7 @@ from signetum.publication_binding import bind_publication, review_local_inputs
 from signetum.validation.execution import build_evidence_identity
 from signetum.workspaces import WorkspaceRecord, write_record
 from test_batch_admission import MANIFEST
+from test_workspace_operations import delivery_round
 
 pytestmark = pytest.mark.usefixtures("consumer_engine")
 
@@ -101,6 +102,7 @@ def delivery(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     (receipts / "final-lifecycle-zzz.json").write_text(
         json.dumps({"kind": "final", "source": base, "base": base, "valid": True})
     )
+    patch_worktrunk(target, monkeypatch.setattr)
     monkeypatch.setattr(lifecycle, "_attested_base", lambda *args: base)
     monkeypatch.setattr(lifecycle, "_delivery_provenance", lambda *args: ([], []))
     return source, target, remote, base, tip
@@ -118,6 +120,7 @@ def test_rejected_push_keeps_target_at_base(tmp_path, monkeypatch):
 
     assert git(target, "rev-parse", "HEAD") == base
     assert git(target, "ls-remote", "origin", "refs/heads/main").split()[0] == base
+    assert source.is_dir()
     hook.unlink()
     result = lifecycle.batch_deliver(source, target, base, tip, message=message)
     landed = git(target, "rev-parse", "HEAD")
@@ -132,6 +135,7 @@ def test_rejected_push_keeps_target_at_base(tmp_path, monkeypatch):
         "tree": git(target, "rev-parse", f"{tip}^{{tree}}"),
     }
     assert git(target, "show", "-s", "--format=%P", landed).split() == [base, tip]
+    assert not source.exists()
 
 
 def test_published_delivery_resumes_local_move(tmp_path, monkeypatch):
@@ -156,15 +160,73 @@ def test_published_delivery_resumes_local_move(tmp_path, monkeypatch):
     assert git(target, "rev-parse", "HEAD") == published
 
 
-def test_delivery_defers_cleanup_and_retry_recognizes_publication(tmp_path, monkeypatch):
+@pytest.mark.parametrize("step", ["worktree", "branch", "retirement"])
+def test_interrupted_cleanup_releases_the_name_on_retry(tmp_path, monkeypatch, step):
     source, target, _, base, tip = delivery(tmp_path, monkeypatch)
+    (target / ".git/info/exclude").write_text("*.local\n")
+    (source / "key.local").write_text("keep")
+    original = workspace_ops.run_git
+
+    retire = workspace_ops.retire_record
+
+    def stopped(*args, **kwargs):
+        retire(*args, **kwargs)
+        raise KeyboardInterrupt
+
+    def interrupt(repository, *args, **kwargs):
+        if args[0] == step and args[1] in ("remove", "-d") and not source.exists():
+            raise KeyboardInterrupt
+        return original(repository, *args, **kwargs)
+
+    with monkeypatch.context() as context:
+        context.setattr(workspace_ops, "run_git", interrupt)
+        if step == "retirement":
+            context.setattr(workspace_ops, "retire_record", stopped)
+        with pytest.raises(KeyboardInterrupt):
+            lifecycle.batch_deliver(source, target, base, tip, message=operation_message())
+    removed_rows = workspace_ops.cleanup(target, all_delivered=True)["removed"]
+    assert isinstance(removed_rows, list)
+    [removed] = removed_rows
+    assert (Path(removed["saved"]["path"]) / "key.local").read_text() == "keep"
+    retirement = Path(removed["retirement"])
+    assert list(retirement.parent.glob("*.json")) == [retirement]
+    assert json.loads(retirement.read_text())["record"]["branch"] == "batch/test"
+    assert workspace_ops.cleanup(target, all_delivered=True)["removed"] == []
+    assert workspace_ops.workspace_open(target, "batch/test", "main")["status"] == "opened"
+
+
+def test_interrupted_cleanup_leaves_a_completed_delivery(tmp_path, monkeypatch):
+    source, target, remote, base, tip = delivery(tmp_path, monkeypatch)
+
+    def interrupt(*args, **kwargs):
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as context:
+        context.setattr(workspace_ops, "checkout_inventory", interrupt)
+        with pytest.raises(KeyboardInterrupt):
+            lifecycle.batch_deliver(source, target, base, tip, message=operation_message())
+
+    published = git(target, "rev-parse", "HEAD")
+    assert git(remote, "rev-parse", "refs/heads/main") == published
+    proof = load_index(target).for_commit(published)
+    assert proof is not None and proof["status"] == "completed"
+    assert isinstance(proof["proof"], dict) and proof["proof"]["parents"] == [base, tip]
+    assert source.is_dir()
+    cleaned = workspace_ops.cleanup(target, all_delivered=True)
+    removed = cleaned["removed"]
+    assert isinstance(removed, list) and [entry["branch"] for entry in removed] == ["batch/test"]
+    assert not source.exists()
+    assert git(target, "rev-parse", "HEAD") == published
+
+
+def test_retry_recognizes_publication_while_batch_is_in_use(tmp_path, monkeypatch):
+    source, target, _, base, tip = delivery(tmp_path, monkeypatch)
+    monkeypatch.chdir(source)
     first = lifecycle.batch_deliver(source, target, base, tip, message=operation_message())
-    cleanup = first["cleanup"]
-    assert isinstance(cleanup, dict) and cleanup["status"] == "pending"
     assert source.is_dir()
     published = git(target, "rev-parse", "HEAD")
     result = lifecycle.batch_deliver(source, target, base, tip, message=operation_message())
-    assert result["remote"] == published
+    assert result["remote"] == first["remote"] == published
     assert source.is_dir()
 
 
@@ -329,24 +391,58 @@ def test_publication_preserves_configured_hook_and_its_input(tmp_path, monkeypat
     row = observed.read_text().split()
     assert row[2:] == ["refs/heads/main", base]
     assert hook.read_bytes() == original_hook
-    assert git(source, "config", "core.hooksPath") == str(hooks)
+    assert git(target, "config", "core.hooksPath") == str(hooks)
 
 
-def test_cleanup_failure_does_not_change_a_successful_publication(tmp_path, monkeypatch):
+@pytest.mark.parametrize("failure", [InfrastructureError, lifecycle.AdmissionError])
+def test_cleanup_failure_does_not_change_a_successful_publication(tmp_path, monkeypatch, failure):
     source, target, _, base, tip = delivery(tmp_path, monkeypatch)
+
+    def unavailable(repository):
+        raise failure("fixture Git inventory unavailable during cleanup")
+
+    monkeypatch.setattr(workspace_ops, "checkout_inventory", unavailable)
     result = lifecycle.batch_deliver(source, target, base, tip, message=operation_message())
     published = result["remote"]
-
-    def unavailable(*args, **kwargs):
-        raise InfrastructureError("fixture Worktrunk unavailable during cleanup")
-
-    monkeypatch.setattr(wt, "worktrunk", unavailable)
-    with pytest.raises(InfrastructureError):
-        workspace_ops.cleanup(target, all_delivered=True)
     assert result["status"] == "delivered"
+    cleanup = result["cleanup"]
+    assert isinstance(cleanup, dict) and cleanup["status"] == failure.status
+    assert "Git inventory unavailable" in cleanup["cause"]
+    assert cleanup["removed"] == []
+    assert cleanup["retained"] == []
     assert git(target, "rev-parse", "HEAD") == published
     assert git(target, "ls-remote", "origin", "refs/heads/main").split()[0] == published
     assert source.exists()
+
+
+def test_cleanup_reports_progress_when_a_later_removal_fails(repository, monkeypatch):
+    root, _ = repository
+    (first, second), deliver = delivery_round(root, "first", "second")
+    git(root, "worktree", "lock", str(first))
+    git(root, "worktree", "lock", str(second))
+    deliver()
+    git(root, "worktree", "unlock", str(first))
+    git(root, "worktree", "unlock", str(second))
+    git(root, "worktree", "remove", str(second))
+    original = workspace_ops.run_git
+
+    def refused(repository, *arguments, **kwargs):
+        if arguments[:2] == ("branch", "-d") and arguments[-1] == "change/second":
+            raise InfrastructureError("fixture branch deletion failed")
+        return original(repository, *arguments, **kwargs)
+
+    monkeypatch.setattr(workspace_ops, "run_git", refused)
+    # A later branch-only failure must report the earlier successful removal.
+    cleanup = workspace_ops.cleanup_after_delivery(root)
+    assert cleanup["status"] == "cleaned"
+    rows = cleanup["removed"]
+    assert isinstance(rows, list)
+    assert [item["branch"] for item in rows] == ["change/first"]
+    assert cleanup["retained"] == [
+        {"branch": "change/second", "reason": "fixture branch deletion failed"}
+    ]
+    assert not first.exists()
+    assert git(root, "rev-parse", "change/second")
 
 
 def test_receive_pack_rejects_advance_after_pre_push_negotiation(tmp_path, monkeypatch):

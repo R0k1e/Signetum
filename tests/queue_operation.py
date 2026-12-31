@@ -13,7 +13,8 @@ def main() -> int:
     patch_native_tools(Path(root), setattr)
     # Model the installed source, as the consumer_engine fixture does in process.
     setattr(runtime_identity, "engine_source", lambda repository: "skill")  # noqa: B010
-    return import_module("signetum." + module).main(arguments)
+    operation = import_module("signetum." + module)
+    return operation.queue_main(arguments) if module == "lifecycle" else operation.main(arguments)
 
 
 if __name__ == "__main__":

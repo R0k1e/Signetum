@@ -263,7 +263,16 @@ def parse_worktrees(payload: object) -> tuple[WorkspaceIdentity, ...]:
             or not isinstance(worktree.get("path"), str)
             or not isinstance(changes, dict)
         ):
-            raise AdmissionError("invalid Worktrunk JSON: incomplete registered workspace identity")
+            message = "invalid Worktrunk JSON: incomplete registered workspace identity"
+            path = worktree.get("path")
+            if isinstance(path, str):
+                message += f" at {path}"
+                if not isinstance(changes, dict):
+                    message += (
+                        ". If cleanup was interrupted, run maintenance cleanup --all-delivered "
+                        "from the delivery checkout, then retry."
+                    )
+            raise AdmissionError(message)
         dirty = any(
             changes.get(name) is True
             for name in ("staged", "modified", "untracked", "renamed", "deleted", "conflicted")

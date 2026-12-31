@@ -90,6 +90,7 @@ _LOCAL_FIELDS = frozenset(
         "sync_kind",
         "previous_base",
         "member",
+        "batch",
         "plans",
         "ready_evidence",
         "ready_evidence_sha256",
@@ -117,6 +118,7 @@ class OperationIntent:
     sync_kind: str | None = None
     previous_base: str | None = None
     member: str | None = None
+    batch: str | None = None
     plans: tuple[str, ...] = ()
     ready_evidence: str = ""
     ready_evidence_sha256: str = ""
@@ -139,6 +141,8 @@ class OperationIntent:
             "schema_version": SCHEMA_VERSION,
             "source": self.source,
         }
+        if self.batch is not None:
+            payload["batch"] = self.batch
         return hashlib.sha256(
             json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
         ).hexdigest()
@@ -494,6 +498,9 @@ def parse_operation(document: object) -> dict[str, object]:
         raise AdmissionError("operation message is invalid")
     _text(document, "branch")
     _text(document, "member", optional=True)
+    batch = _text(document, "batch", optional=True)
+    if batch is not None and (not batch or document["kind"] != "publication"):
+        raise AdmissionError("operation batch is invalid")
     parents = document.get("parents")
     if not isinstance(parents, list) or not parents or parents[0] != document["before"]:
         raise AdmissionError("operation parents are invalid")
@@ -660,6 +667,81 @@ def load_index(repository: Path) -> OperationIndex:
     return _operation_index(parse_operation(document) for document in documents)
 
 
+def delivered_workspaces(
+    repository: Path, target: str, delivered: str
+) -> set[tuple[str, str, str]]:
+    """Project completed publications onto their own batches and first-parent admissions.
+
+    A corrupt operation cannot supply proof. A different operation can still
+    authorize its own workspace. Normal review continues to require the full index.
+    """
+    records: dict[str, dict[str, object]] = {}
+    conflicts: set[str] = set()
+    with _lock(repository) as root:
+        for path in _records_root(root).glob("*.json"):
+            try:
+                document = parse_operation(_load_document(path))
+                if document["status"] != "completed" or path.stem != document["id"]:
+                    continue
+                proof = _proof_document(document)
+                if proof is None:
+                    continue
+                commit = str(proof["commit"])
+                if commit in records:
+                    conflicts.add(commit)
+                records[commit] = document
+            except (ValueError, OSError, TypeError):
+                continue
+    for commit in conflicts:
+        records.pop(commit)
+
+    proved: set[tuple[str, str, str]] = set()
+    for commit, publication in records.items():
+        if publication["kind"] != "publication" or publication["branch"] != target:
+            continue
+        source = str(publication["source"])
+        try:
+            if not _ancestor(repository, commit, delivered):
+                continue
+            require_bound_commit(repository, publication)
+            if publication["parents"] != [publication["before"], source]:
+                continue
+            if publication["tree"] != git_output(repository, "rev-parse", f"{source}^{{tree}}"):
+                continue
+            history = git_output(
+                repository,
+                "rev-list",
+                "--first-parent",
+                "--merges",
+                source,
+                "^" + str(publication["before"]),
+            ).splitlines()
+        except (AdmissionError, OSError):
+            continue
+        batch = publication.get("batch")
+        if isinstance(batch, str):
+            proved.add(("batch", batch, source))
+        for merged in history:
+            admission = records.get(merged)
+            if not admission or admission["kind"] != "admission":
+                continue
+            if batch is not None and admission["branch"] != batch:
+                continue
+            member = admission.get("member")
+            tip = str(admission["source"])
+            if not isinstance(member, str) or admission["parents"] != [admission["before"], tip]:
+                continue
+            try:
+                require_bound_commit(repository, admission)
+            except (AdmissionError, OSError):
+                continue
+            proved.add(("member", member, tip))
+            # Earlier publication records named the source but only admissions named its batch.
+            if batch is None:
+                proved.add(("batch", str(admission["branch"]), source))
+    return proved
+
+
 def _intent_document(intent: OperationIntent) -> dict[str, object]:
     return {
         "schema_version": SCHEMA_VERSION,
@@ -676,6 +758,7 @@ def _intent_document(intent: OperationIntent) -> dict[str, object]:
         "sync_kind": intent.sync_kind,
         "previous_base": intent.previous_base,
         "member": intent.member,
+        **({"batch": intent.batch} if intent.batch is not None else {}),
         "plans": list(intent.plans),
         "ready_evidence": intent.ready_evidence,
         "ready_evidence_sha256": intent.ready_evidence_sha256,
@@ -1304,6 +1387,7 @@ def intent_from_document(document: Mapping[str, object]) -> OperationIntent:
         sync_kind=optional("sync_kind"),
         previous_base=optional("previous_base"),
         member=optional("member"),
+        batch=optional("batch"),
         plans=tuple(_string_list(document.get("plans", []))),
         ready_evidence=str(document.get("ready_evidence") or ""),
         ready_evidence_sha256=str(document.get("ready_evidence_sha256") or ""),

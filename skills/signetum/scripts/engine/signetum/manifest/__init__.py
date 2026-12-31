@@ -54,12 +54,18 @@ class RepositoryBindings:
     changes: str
     decisions: str
     lockfiles: tuple[str, ...] = ()
+    reproducible: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         repository_file(self.changes)
         if self.changes == "." or any(character in self.changes for character in "*?[]"):
             raise ManifestError("repository.changes must name an exact directory")
+        for pattern in self.reproducible:
+            if not pattern.strip() or any(c in pattern for c in "\0\r\n"):
+                raise ManifestError("repository.reproducible needs one Git pattern per entry")
         for item in fields(self):
+            if item.name == "reproducible":
+                continue
             value = getattr(self, item.name)
             for raw in value if isinstance(value, tuple) else (value,):
                 path = Path(raw)

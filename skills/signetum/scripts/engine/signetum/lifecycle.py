@@ -112,6 +112,7 @@ from signetum.validation.repository import (
 )
 from signetum.validation.repository import configured_validation as _runtime_validation
 from signetum.workspace_operations import (
+    cleanup_after_delivery,
     fresh_delivery,
     open_workspace,
     workspace_open,
@@ -1384,8 +1385,16 @@ def _require_worktree_directory(path: Path, role: str) -> None:
         )
 
 
-@immutable_git_reads()
 def batch_deliver(
+    source: Path, target: Path, expected_base: str, expected_tip: str, *, message: str
+) -> dict[str, object]:
+    result = _publish(source, target, expected_base, expected_tip, message=message)
+    result["cleanup"] = cleanup_after_delivery(target)
+    return result
+
+
+@immutable_git_reads()
+def _publish(
     source: Path, target: Path, expected_base: str, expected_tip: str, *, message: str
 ) -> dict[str, object]:
     frozen = freeze_message(message)
@@ -1445,11 +1454,6 @@ def _deliver_held(
             "receipt": str(matching_receipt),
             **({"final_receipt": str(matching_receipt)} if payload.get("kind") == "final" else {}),
             "source": expected_tip,
-        },
-        "cleanup": {
-            "status": "pending",
-            "command": ["signetum", "maintenance", "cleanup", "--all-delivered"],
-            "branches": [_branch(source), *(item["branch"] for item in binding.members)],
         },
         "phase_seconds": {
             "binding": bound_at - started,
@@ -1600,7 +1604,9 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _dispatch(repository: Path, supplied: list[str]) -> dict[str, object]:
+def _dispatch(
+    repository: Path, supplied: list[str], deliver: Callable[..., dict[str, object]]
+) -> dict[str, object]:
     parsed = _parser().parse_args(supplied)
     engine = (
         runtime_identity.identity()
@@ -1658,7 +1664,7 @@ def _dispatch(repository: Path, supplied: list[str]) -> dict[str, object]:
             listed = {name: result[name] for name in LISTED_COMMITS if name in result}
             if not isinstance(base, str) or not isinstance(tip, str):
                 raise AdmissionError("final did not produce exact publication identities")
-            result = batch_deliver(
+            result = deliver(
                 repository, parsed.target.resolve(), base, tip, message=publication_message
             )
             result["delivery_authorization"] = {"actor": parsed.actor, "source": parsed.source}
@@ -1666,7 +1672,7 @@ def _dispatch(repository: Path, supplied: list[str]) -> dict[str, object]:
         else:
             result = validate(repository, "final")
     else:
-        result = batch_deliver(
+        result = deliver(
             parsed.source.resolve(),
             parsed.target.resolve(),
             parsed.expected_base,
@@ -1677,11 +1683,22 @@ def _dispatch(repository: Path, supplied: list[str]) -> dict[str, object]:
 
 
 def main(arguments: list[str] | None = None) -> int:
-    supplied = sys.argv[1:] if arguments is None else arguments
+    return _run(sys.argv[1:] if arguments is None else arguments, batch_deliver)
+
+
+def queue_main(arguments: list[str]) -> int:
+    """The queue finishes delivery from the target after this batch process exits."""
+    return _run(arguments, _publish)
+
+
+def _run(supplied: list[str], deliver: Callable[..., dict[str, object]]) -> int:
     operation = supplied[0] if supplied else "lifecycle"
     repository = Path.cwd().resolve()
     return run_operation(
-        repository, operation, lambda: _dispatch(repository, supplied), state_root=_state_root
+        repository,
+        operation,
+        lambda: _dispatch(repository, supplied, deliver),
+        state_root=_state_root,
     )
 
 

@@ -109,41 +109,106 @@ A modern publication resumes only when the pending or completed operation alread
 matches the caller message, parents and tree. An old publication resumes only
 when that commit is explicit legacy evidence. An unrelated commit with the same
 tree does not become a new operation. Never substitute force-push, history
-rewriting or ad-hoc cleanup. If delivery
-retains an `active_runtime` checkout, finish the operation, switch to the delivery
-checkout and use its declared cleanup utility to remove that now-unused checkout.
+rewriting or ad-hoc cleanup.
 
 When the owner already authorized publication, run `final --deliver --target
 <delivery-worktree> --actor <owner> --source <authorization> --message-file <path>`.
-It records that
-authority, completes the same full final, and calls the same publication owner
-only after success. Missing authorization is refused before validation starts.
+It records that authority, completes the same full final and calls the same
+publication owner only after success. Missing authorization is refused before validation starts.
 Separate final and delivery remain available when the review is needed first.
 The push guard checks Git's negotiated old OID and preserves configured hooks;
 receive-pack then rejects a competing update atomically without a forced push.
 
-Every workspace ends in exactly one proven outcome. Delivered: its tip is in the
-delivery branch. Contained: it is clean and its content already reached the
-delivery branch another way, because each commit outside it is patch-equivalent
-to a delivery commit with no merge resolution of its own, or each path it changed
-already has its content there. Publication returns immediately with `cleanup.status`
-set to `pending`; it does not remove workspaces. Run `maintenance cleanup
---all-delivered` separately to remove proven workspaces and list the rest with
-the reason they stay. A cleanup failure has its own verdict and cannot undo or
-change a successful publication. The sweep also finds local `change/*` and
-`batch/*` branches without a registered worktree, even when their workspace
-record is gone. Use
-`maintenance cleanup --branch batch/<task>` to select one such branch. Cleanup
-requires delivered or contained proof against fetched delivery, then uses
-non-forced `git branch -d`; a Git refusal retains the branch with its diagnostic,
-including contained content whose history Git still considers unmerged. Each
-removed branch appears in `removed`, without a `worktree` field for a branch-only
-removal. An empty all-delivered sweep succeeds without removing anything. Other loose branch
-names and branches still registered to any checkout are excluded from this
-branch-only sweep.
-Uncommitted work, an open Git operation, a fresh base or any uncontained content
-always stays. `status` lists each open workspace with the outcome it proves.
-Abandoned: only for work the owner decides to drop, run
+## Workspace cleanup
+
+After confirming publication and advancing the local target, delivery runs
+`maintenance cleanup --all-delivered` once. The result reports removals and
+retentions with their reasons under `cleanup`. Failure or refusal reports its
+cause there and leaves delivery successful. Repeat the command from the target
+after an interruption or when a retained checkout is no longer in use.
+
+If cleanup stops after renaming a checkout but before Git removes its
+registration, run `maintenance cleanup --all-delivered` from the delivery
+checkout before retrying `workspace-open`. If a writer recreated the old
+folder, the diagnostic names the original checkout under `signetum/cleanup/`
+in the Git common directory, so move the recreated folder aside and run
+`maintenance cleanup --all-delivered` to finish.
+
+Cleanup removes a clean batch at its published tip and members at the exact
+tips admitted into that batch. It checks completed operation records against
+Git and the fetched delivery branch. A synchronized workspace, a branch at
+someone else's tip and a workspace whose changes landed through a cherry-pick
+or squash stay. `status` also reports content already present in delivery.
+An open operation, a fresh base, a changed tip, hidden edits, a held batch or
+an active checkout keeps the workspace in place.
+
+To keep a checkout before delivery, run `git worktree lock <path>` from the
+repository. Run `git worktree unlock <path>` when it can go. Cleanup reports
+each refusal separately and continues. For a missing checkout inspect
+`git worktree prune --dry-run` before pruning stale registrations.
+
+For an already adopted project, first have everyone update to a Skill
+that supports `reproducible`. Versions through 0.14.3 refuse a manifest
+containing that field. Then add the list to the existing `[repository]`
+table in `signetum.toml` and commit it. For example
+
+```toml
+[repository]
+reproducible = ["node_modules/", "/build/", "reports/*.xml"]
+```
+
+Cleanup reads the manifest at each checkout's delivered tip. A checkout
+opened before the declaration that still carries the earlier manifest
+sends its ignored dependencies to `signetum/saved/` once, subject to the
+cache and bytecode exceptions below.
+
+The checkout goes with ignored paths declared in its delivered
+`[repository] reproducible` list, directories marked by a valid
+`CACHEDIR.TAG` and compiled Python files backed by tracked source.
+The list uses root Git ignore syntax. It grants no permission to discard
+tracked or ordinary untracked files. Without it, cleanup reports how to
+declare rebuildable paths. Preparation alone grants no exemption.
+
+Signetum moves other ignored files, including links, into a private directory
+under the Git common directory's `signetum/saved/`, preserving relative paths.
+Each affected removal reports `saved.path` and `saved.bytes` (regular file
+bytes). The queue reports these under `cleanup.saved` by branch. A failed move
+keeps the checkout and reports any data already moved. A new delivery can
+finish the removal at the new tip. If a path was reused, earlier copies appear
+in `previous_saved`. Cleanup checks again after isolating the checkout
+by renaming it, before Git removes its registration. A process that still
+holds an open file or directory can write after that last check. Lock the
+worktree before delivery while such a writer is active.
+
+A socket or FIFO outside declared paths keeps the checkout. Stop its owner
+and move or remove the entry before retrying. Move a nested repository with
+commits or edits to safety first. If a Git lock file remains after a crash,
+check that no Git process is running before removing the named lock by hand.
+
+### Inspect and empty saved data
+
+Signetum never expires saved files. From the delivery checkout, locate the
+storage and inspect its contents and disk use, including hidden entries.
+
+```sh
+saved="$(git rev-parse --git-common-dir)/signetum/saved"
+ls -la "$saved"
+du -sh "$saved"
+```
+
+Open each directory named in the cleanup results and move anything you need
+back to a safe location. To empty the store, wait for cleanup to finish,
+then delete the reviewed directories inside `saved` in your file manager.
+Keep the directory itself. Deleting a saved directory discards its contents
+permanently.
+
+The same proof applies to loose `change/*` and `batch/*` branches. Use
+`maintenance cleanup --branch batch/<task>` to select one. Git can refuse
+`git branch -d`, in which case the branch stays with its diagnostic.
+An interrupted removal resumes from its local record, including after the
+checkout or branch disappears. An empty sweep succeeds.
+
+For work without delivery proof that the owner decides to drop, run
 `maintenance workspace-abandon <worktree> <confirmed-tip> --actor <owner> --source <confirmation> --reason <why>`
 with the owner's actual confirmation of that exact full commit; never infer it.
 An Agent may run it itself: `--actor` names the owner and `--source` cites where
@@ -263,8 +328,8 @@ Each pass:
    runs `final --deliver`. While final runs, members that pass ready open the next
    batch on the same base. When final passed and publication failed, it retries
    `batch-deliver` with doubling delays, without rerunning final.
-5. After delivery, runs `maintenance cleanup --all-delivered`. Remaining members
-   stay on their tip and keep their ready evidence; the next pass admits them.
+5. Finishes [delivery cleanup](#workspace-cleanup) from the target after the
+   batch process exits. Remaining members keep their tips and ready evidence.
 
 `--once` stops after one pass; otherwise passes repeat every `--interval` seconds
 (default 60), and immediately after a delivery. The next pass delivers a batch the
