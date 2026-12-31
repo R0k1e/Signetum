@@ -751,7 +751,10 @@ def test_special_files_and_nested_work_are_checked_before_removal(repository):
     os.mkfifo(pipe / "data/pipe")
     os.mkfifo(disposable / "cache/pipe")
     git_output(nested, "init", "cache/repo")
-    git_output(nested / "cache/repo", "commit", "--allow-empty", "-m", "private")
+    private_repo = nested / "cache/repo"
+    git_output(private_repo, "config", "user.name", "Workspace Test")
+    git_output(private_repo, "config", "user.email", "workspace@example.invalid")
+    git_output(private_repo, "commit", "--allow-empty", "-m", "private")
     git_output(disposable, "init", "cache/empty")
     git_output(edited, "init", "cache/private")
     (edited / "cache/private/work").write_text("uncommitted")
