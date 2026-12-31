@@ -7,7 +7,7 @@ kind = "human_direction"
 summary = "A separate maintenance step left roughly 600 workspaces in one adopting repository."
 
 [change.contract]
-version = 1
+version = 2
 approved_base = "91125c333e85d7d3a0d59e1d7deb798a7816b15f" # pragma: allowlist secret
 
 [[change.contract.requirements]]
@@ -30,6 +30,11 @@ acceptance = ["Verify preservation reports in a queue round and a publication re
 id = "GUIDANCE"
 outcome = "Current architecture, Skill instructions and unreleased notes describe automatic cleanup and recovery."
 acceptance = ["Check current guidance against the delivery and maintenance results."]
+
+[[change.contract.requirements]]
+id = "RELEASE-IDENTITY"
+outcome = "The Skill, package, lockfiles and reviewed release notes identify Signetum 0.15.0."
+acceptance = ["Check version agreement, the locked build and a single nonempty changelog section. Verify the exact delivered source, hosted checks, public artifacts and isolated installation."]
 
 [change.contract.autonomy]
 allowed = ["Extend existing delivery, maintenance and queue owners, update guidance and test using temporary repositories only.", "Commit and run member checks."]
@@ -156,6 +161,11 @@ rationale = "The project knows what can be rebuilt. File timestamps and ancestry
 id = "IMPLEMENT"
 requirements = ["DELIVERY-CLEANUP", "QUEUE-CLEANUP", "GUIDANCE"]
 action = "Reproduce the independent trial in disposable Git repositories, check delivery, maintenance and queue recovery, measure 160 delivered worktrees, reconcile instructions and run the test suite."
+
+[[change.execution.steps]]
+id = "RELEASE"
+requirements = ["RELEASE-IDENTITY"]
+action = "Prepare the version and notes, review the integrated source and verify its publication under the owner's release authorization."
 
 [change.approval]
 actor = "Repository owner"
