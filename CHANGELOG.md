@@ -3,7 +3,7 @@
 This file records user-visible Signetum releases. Earlier RepoSeal entries retain
 their original release history. Git and accepted change records retain reasoning.
 
-## Unreleased
+## 0.15.0 - 2026-12-31
 
 - Delivery now runs the all-delivered cleanup once and reports removals and
   retention reasons. A cleanup failure leaves the delivery successful.
@@ -11,8 +11,9 @@ their original release history. Git and accepted change records retain reasoning
   contained, locked and dirty workspaces, including edits hidden by Git settings.
   Declare rebuildable ignored paths once in `repository.reproducible` using Git
   ignore patterns. Move other ignored data outside caches to `signetum/saved`
-  under the Git common directory and report its path and size. Resume interrupted
-  removals across new deliveries and continue past stale or damaged checkouts.
+  under the Git common directory and report its path and size. Saved files
+  stay there until you remove them. Resume interrupted removals across new
+  deliveries and continue past stale or damaged checkouts.
 
 - Before adding `repository.reproducible` to `signetum.toml`, update every
   user's Skill. Versions through 0.14.3 refuse the field. Checkouts still
@@ -20,6 +21,8 @@ their original release history. Git and accepted change records retain reasoning
   except tagged caches and source-backed Python bytecode.
 - Move each ignored file once even when Git lists its parent directory too.
   Check the isolated checkout again for files written during cleanup.
+  If a folder reappears at the original path, the report identifies the
+  preserved checkout and explains how to resume cleanup.
 
 ## 0.14.3 - 2026-12-24
 
