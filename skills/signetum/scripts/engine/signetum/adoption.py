@@ -163,6 +163,11 @@ def inspect(repository: Path) -> dict[str, object]:
         "tools": {name: _tool_report(name) for name in ("git", "uv", "mise", "wt")},
         "uv_resolution": _uv_resolution(),
         "engine_digest": implementation_digest(),
+        "cleanup_template": (
+            "# In [repository], list only ignored paths the project can rebuild.\n"
+            'reproducible = ["node_modules/", "/build/", "reports/*.xml"]\n'
+            "# Git ignore syntax applies. Omit this list to preserve other ignored data."
+        ),
         "required": [
             "Reviewed command, input and delivery bindings in signetum.toml.",
             "A prepared compatible Skill; project instructions remain unchanged.",
@@ -369,7 +374,11 @@ def _replace(path: Path, text: str) -> None:
 
 
 def main(arguments: list[str] | None = None) -> int:
-    parser = OperationParser(description=__doc__)
+    parser = OperationParser(
+        description=__doc__,
+        epilog="inspect includes a repository.reproducible template for ignored paths "
+        "that can be rebuilt. Other ignored data is saved during workspace cleanup.",
+    )
     parser.add_argument("operation", choices=["inspect", "preview", "apply"])
     parser.add_argument("--repository", type=Path, default=Path.cwd())
     parser.add_argument("--request", type=Path)

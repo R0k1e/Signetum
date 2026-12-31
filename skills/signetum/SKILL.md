@@ -2,7 +2,7 @@
 name: signetum
 description: "Develop and deliver code changes with Agents: approved scope, isolated workspaces, validated integration and explicit delivery, for one Agent or many in parallel."
 metadata:
-  version: "0.14.3"
+  version: "0.15.0"
 ---
 
 # Reliable Agent development and delivery
@@ -17,7 +17,7 @@ The Skill owns a locked environment under `~/.local/share/signetum/runtime`, and
 no Signetum dependency belongs in the application. Prerequisites are Git 2.7 or newer for Signetum's
 own commands, Mise and host Python 3.12+; setup selects Python, uv and a pinned
 Worktrunk (0.74) through Mise, and the engine runs that Worktrunk, so a project
-declares none of them for Signetum. Cleanup through Worktrunk needs Git 2.17;
+declares none of them for Signetum. Workspace cleanup needs Git 2.17;
 Worktrunk 0.75 or newer would need Git 2.43. Resolve missing tools before
 promising a usable workspace.
 Read [adoption](references/adoption.md) for setup and the one update procedure.
@@ -89,21 +89,20 @@ With the owner's delivery authorization, run `queue --actor <owner> --source
 delivery checkout; it is the default way to deliver. Each pass opens a batch with
 every member whose tip passed ready, skips and reports a member whose admission
 conflicts or is refused, runs `final --deliver`, admits members that pass ready
-during that final into the next batch and runs cleanup; remaining members stay on
+during that final into the next batch. Remaining members stay on
 their tip. `--once` stops after one pass; otherwise it repeats until stopped. It never
 infers authority or runs ready. Without the queue, run the
 same operations by hand: whenever admitted members exist and no final is running,
 run final and deliver; members that pass ready meanwhile open the next batch. Never
 hold ready members for a planned set. A worker leaves a workspace only with every
 change committed. `status` lists stalled member workspaces.
-Every workspace ends delivered, contained (its content already reached the
-delivery branch) or abandoned. Publication leaves workspaces in place and reports
-cleanup as pending. `maintenance cleanup --all-delivered` removes the first two;
-its sweep also recovers delivered or contained local
-`change/*` and `batch/*` branches whose worktrees are already gone, subject to
-non-forced Git deletion. `maintenance cleanup --branch <branch>` selects one.
-Git refusals retain the branch with a diagnostic. `status` lists what each open
-workspace proves. Use
+Delivery finishes with [workspace cleanup](references/delivery-recovery.md#workspace-cleanup).
+Only an exact published batch or its admitted member qualifies. Use
+`git worktree lock <path>` to keep a checkout. Inspect `cleanup.removed` and
+`cleanup.retained` for outcomes and reasons. Ignored data outside declared
+reproducible paths and caches moves to permanent repository-local storage. Report its
+path and size from `saved`, or from `cleanup.saved` by branch in the queue.
+`status` lists what each open workspace proves. Use
 `maintenance workspace-abandon`, or `branch-abandon` for a branch without a checkout,
 only with the owner's actual confirmation of that tip. You may run it yourself with
 `--source` citing where the owner confirmed it, such as this conversation; never infer
@@ -184,7 +183,7 @@ receipts without that binding require a fresh final. Show the generated final
 review before delivery when authorization is still missing. With explicit prior
 delivery authorization, `final --deliver --target <worktree> --actor <owner>
 --source <authorization> --message-file <path>` validates then publishes through the same owner.
-Cleanup is a separate maintenance operation, not a publication prerequisite. Human acceptance
+Human acceptance
 requires its own evidence. The maintained source is [Signetum](https://github.com/R0k1e/Signetum).
 
 Operate consumer repositories through the installed Skill launcher, for example

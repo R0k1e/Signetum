@@ -2,44 +2,62 @@
 
 from __future__ import annotations
 
+import fcntl
 import json
 import shlex
+import shutil
 import sys
+import uuid
+from collections import Counter
 from contextlib import nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
 from re import fullmatch
 from time import perf_counter
 from typing import Literal
+from urllib.parse import unquote
 
 from signetum import worktrunk as wt
 from signetum.commit_check import activate_commit_check, install_commit_check
 from signetum.git import git_output, immutable_git_reads, repository_path, run_git
 from signetum.manifest import UnsupportedManifestError, load_manifest, parse_manifest
+from signetum.operation_cli import error_category
 from signetum.operation_records import (
     MergeOutcome,
     OperationIntent,
+    delivered_workspaces,
     freeze_message,
     merge_operation,
     require_project_commit_message,
     retire_pending_operations,
 )
-from signetum.operations import AdmissionError, InfrastructureError, MergeConflict
+from signetum.operations import AdmissionError, CleanupError, InfrastructureError, MergeConflict
 from signetum.policy import delivery_policy
 from signetum.preparation import PreparationResult, prepare_workspace
 from signetum.provenance import attested_base, members_and_plans
 from signetum.stacking import branch_tip, held_parent_tip, is_ancestor, stacked_parent
 from signetum.synchronization import recognize_sync
 from signetum.validation.prepared import PreparedEnvironments
+from signetum.validation.process_observation import working_directories
 from signetum.validation.repository import RepositoryValidationAdapter, configured_validation
+from signetum.workspace_data import (
+    dirty,
+    local_data,
+    move_local_data,
+    reproducible_paths,
+    saved_data,
+)
 from signetum.workspaces import (
     BatchAuthorization,
     BatchEngine,
+    Checkout,
     DetachedCheckout,
     WorkspaceError,
     WorkspaceRecord,
+    batch_held,
     branch_checkouts,
     branch_name,
+    checkout_inventory,
     detached_checkouts,
     exclude_workspaces,
     exclusive_batch,
@@ -50,6 +68,7 @@ from signetum.workspaces import (
     retire_record,
     state_root,
     workspace_destination,
+    write_local_json,
     write_record,
 )
 
@@ -471,7 +490,7 @@ def _clean_reason(workspace: wt.WorkspaceIdentity, discard: bool) -> str | None:
             return "staged"
         if staged.returncode:
             raise AdmissionError(staged.stderr.strip() or "cannot establish index identity")
-    elif git_output(workspace.path, "status", "--porcelain"):
+    elif dirty(workspace.path):
         return "dirty"
     return None
 
@@ -507,33 +526,6 @@ def workspace_ending(
         return {"reason": "not_contained"}
     reason = _clean_reason(workspace, discard)
     return {"reason": reason} if reason else proof
-
-
-def removal(
-    repository: Path,
-    workspace: wt.WorkspaceIdentity,
-    delivered_tip: str,
-    protected: frozenset[Path],
-    *,
-    expected_tip: str | None = None,
-    discard: bool = False,
-    require_record: bool = False,
-) -> dict[str, object]:
-    """One eligibility predicate for cleanup and delivery's residue removal."""
-
-    if workspace.path.resolve() in protected:
-        return {"reason": "protected"}
-    reason = _runtime_reason(workspace)
-    if reason:
-        return {"reason": reason}
-    return workspace_ending(
-        repository,
-        workspace,
-        delivered_tip,
-        expected_tip=expected_tip,
-        discard=discard,
-        require_record=require_record,
-    )
 
 
 def remove_workspace(
@@ -579,69 +571,189 @@ def _with_retired_operations(
     return {**ending, "retired_operations": retired} if retired else ending
 
 
-def _settle(
+def _branches(repository: Path) -> dict[str, str]:
+    return {
+        ref.removeprefix("refs/heads/"): tip
+        for line in git_output(
+            repository, "for-each-ref", "--format=%(refname)%09%(objectname)", "refs/heads"
+        ).splitlines()
+        for ref, _, tip in [line.partition("\t")]
+    }
+
+
+_DECLARATION_HINT = (
+    "Declare rebuildable ignored paths in signetum.toml under repository.reproducible "
+    "using Git ignore patterns."
+)
+
+
+def _pending(root: Path, branch: str) -> Path:
+    return root / "cleanup" / record_path(root, branch).name
+
+
+def _remove_delivered(
     repository: Path,
-    item: wt.WorkspaceIdentity,
-    ending: dict[str, object],
-    removed: list[dict[str, object]],
-    retained: list[dict[str, str]],
+    root: Path,
+    branch: str,
+    tip: str,
+    checkout: Checkout | None,
+    published: str,
     *,
-    discard: bool = False,
-) -> None:
-    reason = ending.get("reason")
-    if isinstance(reason, str):
-        retained.append({"branch": item.branch, "worktree": str(item.path), "reason": reason})
+    discard: bool,
+) -> dict[str, object]:
+    """Release the checkout name atomically, then let Git retire its registration.
+
+    The intent survives a stop between any two effects, including branch deletion.
+    A missing checkout without this intent is never treated as a partial removal.
+    """
+    pending = _pending(root, branch)
+    intent: dict[str, object]
+    if pending.exists():
+        intent = json.loads(pending.read_text())
+        if not fullmatch(r"[0-9a-f]{32}", str(intent["key"])):
+            raise AdmissionError("cleanup intent differs from the current branch")
+        path = Path(str(intent["worktree"])) if intent["worktree"] else None
+        if checkout and path != checkout.path:
+            raise AdmissionError("cleanup intent differs from the current checkout")
     else:
-        removed.append(remove_workspace(repository, item, ending, discard=discard))
+        path = checkout.path if checkout else None
+        intent = {"tip": tip, "worktree": str(path) if path else None, "key": uuid.uuid4().hex}
+    key = str(intent["key"])
+    staging = root / "cleanup" / key
+    saved = root / "saved" / key
+    if staging.is_symlink() or saved.is_symlink() or saved.parent.is_symlink():
+        raise AdmissionError("cleanup storage must be a private directory")
+    if path and not path.exists() and checkout and not staging.exists():
+        raise AdmissionError(f"missing checkout {path}; inspect git worktree prune --dry-run")
+    if intent["tip"] != tip and staging.exists():
+        raise AdmissionError("checkout changed during removal of its staged directory")
+    patterns = reproducible_paths(repository, tip)
+    names = []
+    if path and path.exists():
+        if not checkout or staging.exists():
+            raise AdmissionError("checkout path was reused during cleanup")
+        names = local_data(path, patterns)
+        if any((saved / name).exists() or (saved / name).is_symlink() for name in names):
+            previous = intent.setdefault("previous_saved", [])
+            if not isinstance(previous, list):
+                raise AdmissionError("invalid earlier saved data locations")
+            previous.append(saved_data(saved))
+            key = uuid.uuid4().hex
+            intent["key"] = key
+            staging = root / "cleanup" / key
+            saved = root / "saved" / key
+    intent["tip"] = tip
+    write_local_json(pending, intent)
+    if path and path.exists():
+        if names:
+            saved.mkdir(mode=0o700, parents=True, exist_ok=True)
+            move_local_data(path, saved, names)
+        if _clean_reason(wt.WorkspaceIdentity(branch, path, tip, False), discard):
+            raise AdmissionError("workspace changed during cleanup")
+        # Git removes a missing registration without recursively deleting a live
+        # directory. A kill during disposal can only leave the private staging tree.
+        path.rename(staging)
+    if checkout and staging.exists():
+        # The original name is gone, but Git still knows the index. A writer
+        # may have added ignored data even when the first inventory was empty.
+        try:
+            late = local_data(staging, patterns)
+            if late:
+                saved.mkdir(mode=0o700, parents=True, exist_ok=True)
+                move_local_data(staging, saved, late)
+        except (OSError, ValueError):
+            if not checkout.path.exists():
+                staging.rename(checkout.path)
+            raise
+    if checkout:
+        result = run_git(repository, "worktree", "remove", "--", str(checkout.path))
+        if result.returncode:
+            if staging.exists() and not checkout.path.exists():
+                staging.rename(checkout.path)
+            raise AdmissionError(result.stderr.strip() or "cannot remove Git worktree")
+    if staging.exists():
+        shutil.rmtree(staging)
+    ref = run_git(repository, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}")
+    if ref.returncode not in (0, 1):
+        raise AdmissionError(ref.stderr.strip() or "cannot establish branch identity")
+    if ref.returncode == 0:
+        current = ref.stdout.strip()
+        if current != tip:
+            raise AdmissionError("branch advanced during cleanup")
+        result = run_git(repository, "branch", "-d", "--", branch)
+        if result.returncode:
+            return {"reason": "git_refused", "diagnostic": result.stderr.strip()}
+    ending: dict[str, object] = {"outcome": "delivered", "delivery": published}
+    if intent.get("previous_saved"):
+        ending["previous_saved"] = intent["previous_saved"]
+    if saved.exists():
+        ending["saved"] = saved_data(saved)
+    retired = retire_record(root, branch, tip, ending, removal_id=key)
+    pending.unlink()
+    return {
+        "branch": branch,
+        "tip": tip,
+        **ending,
+        "retirement": str(retired),
+        **({"worktree": str(path)} if path else {}),
+        **({"hint": _DECLARATION_HINT} if not patterns else {}),
+    }
 
 
-def _loose_branches(
-    repository: Path, delivery_branch: str, selected_branch: str | None = None
-) -> tuple[tuple[str, str], ...]:
-    """Select only Signetum branches absent from Git's complete checkout registry."""
-
-    checked_out = {name for name, _, _ in branch_checkouts(repository)}
-    candidates = []
-    for line in git_output(
-        repository, "for-each-ref", "--format=%(refname)%09%(objectname)", "refs/heads"
-    ).splitlines():
-        ref, _, tip = line.partition("\t")
-        name = ref.removeprefix("refs/heads/")
-        if (
-            name != delivery_branch
-            and name not in checked_out
-            and name.startswith(("change/", "batch/"))
-            and (selected_branch is None or name == selected_branch)
-        ):
-            candidates.append((name, tip))
-    return tuple(candidates)
-
-
-def _settle_loose_branches(
+def _settle_checkout(
     repository: Path,
-    candidates: tuple[tuple[str, str], ...],
-    delivered: str,
-    removed: list[dict[str, object]],
-    retained: list[dict[str, str]],
-) -> None:
-    for name, tip in candidates:
-        proof = content_proof(repository, tip, delivered)
-        if proof is None:
-            retained.append({"branch": name, "reason": "not_contained"})
-            continue
-        # Recheck identity and checkouts after proving content. Git independently
-        # refuses an unmerged or checked-out branch; never replace -d with -D.
-        if branch_tip(repository, name) != tip:
-            retained.append({"branch": name, "reason": "advanced"})
-            continue
-        deleted = run_git(repository, "branch", "-d", "--", name)
-        if deleted.returncode:
-            retained.append(
-                {"branch": name, "reason": "git_refused", "diagnostic": deleted.stderr.strip()}
-            )
-            continue
-        retired = retire_record(state_root(repository), name, tip, proof)
-        removed.append({"branch": name, "tip": tip, **proof, "retirement": str(retired)})
+    root: Path,
+    branch: str,
+    tip: str,
+    checkout: Checkout | None,
+    published: str,
+    proved: set[tuple[str, str, str]],
+    protected: frozenset[Path],
+    occupied: set[Path],
+    *,
+    discard: bool,
+) -> dict[str, object]:
+    pending = _pending(root, branch)
+    if checkout:
+        path = checkout.path
+        if checkout.locked:
+            return {"reason": "locked"}
+        if checkout.primary or path in protected:
+            return {"reason": "protected"}
+        if path in occupied or _runtime_path_reason(path):
+            return {"reason": "active_runtime"}
+        if not path.is_dir() and not pending.exists():
+            return {"reason": f"missing checkout {path}; inspect git worktree prune --dry-run"}
+        if path.is_symlink():
+            return {"reason": "checkout is a symbolic link"}
+    if batch_held(repository, branch):
+        return {"reason": "batch_held"}
+    record = None
+    if record_path(root, branch).exists():
+        record = read_record(root, branch)
+    elif checkout and not pending.exists():
+        return {"reason": "unregistered"}
+    if checkout and checkout.path.is_dir():
+        item = wt.WorkspaceIdentity(branch, checkout.path, tip, False)
+        if not (item.path / ".git").is_file() or (item.path / ".git").is_symlink():
+            return {"reason": "missing or invalid worktree link"}
+        if state_root(item.path) != root or branch_name(item.path) != branch:
+            return {"reason": "checkout identity changed"}
+        reason = _state_reason(item, tip) or _clean_reason(item, discard)
+        if reason:
+            return {"reason": reason}
+        if record and tip == record.base:
+            return {"reason": "fresh_workspace"}
+    kinds = (record.kind,) if record else ("batch", "member")
+    if not any((kind, branch, tip) in proved for kind in kinds):
+        proof = content_proof(repository, tip, published)
+        return {"reason": "not_delivered" if proof else "not_contained"}
+    if record and not is_ancestor(repository, record.base, tip):
+        return {"reason": "workspace base is not an ancestor of the delivered tip"}
+    for lock in (root.parent / "packed-refs.lock", root.parent / "refs/heads" / f"{branch}.lock"):
+        if lock.exists():
+            return {"reason": f"Git lock {lock}; remove it only when no Git process is running"}
+    return _remove_delivered(repository, root, branch, tip, checkout, published, discard=discard)
 
 
 @immutable_git_reads()
@@ -659,43 +771,127 @@ def cleanup(
         raise AdmissionError("select one worktree, branch, or --all-delivered")
     if discard and all_delivered:
         raise AdmissionError("--discard requires one selected worktree or branch")
-    delivery_branch, published = fresh_delivery(repository)
-    inventory = wt.worktrees(repository)
-    protected = frozenset(
-        (
-            *(path.resolve() for path in protected_worktrees),
-            *(item.path for item in inventory if item.branch == delivery_branch),
-        )
-    )
-    selected = tuple(
-        item
-        for item in inventory
-        if (all_delivered and item.branch != delivery_branch)
-        or item.branch == branch
-        or (worktree is not None and item.path == worktree.resolve())
-    )
-    loose = (
-        _loose_branches(repository, delivery_branch, branch)
-        if all_delivered or branch is not None
-        else ()
-    )
-    if not selected and not loose and not all_delivered:
-        raise AdmissionError("cleanup selector names no registered workspace or Signetum branch")
-    removed: list[dict[str, object]] = []
-    retained: list[dict[str, str]] = []
-    for item in selected:
-        ending = removal(
-            repository, item, published, protected, discard=discard, require_record=all_delivered
-        )
-        _settle(repository, item, ending, removed, retained, discard=discard)
-    _settle_loose_branches(repository, loose, published, removed, retained)
-    return {
-        "status": "cleaned",
-        "remote": published,
-        "removed": removed,
-        "retained": retained,
-        "elapsed_seconds": perf_counter() - started,
-    }
+    root = state_root(repository)
+    with (root / "cleanup.lock").open("a+b") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        delivery_branch, published = fresh_delivery(repository)
+        proved = delivered_workspaces(repository, delivery_branch, published)
+        inventory = checkout_inventory(repository)
+        protected = frozenset(path.resolve() for path in protected_worktrees)
+        occupied = {parent for path in working_directories() for parent in (path, *path.parents)}
+        refs = _branches(repository)
+        counts = Counter(item.branch for item in inventory)
+        pending = {unquote(path.stem) for path in (root / "cleanup").glob("*.json")}
+        candidates: list[tuple[str | None, str, Checkout | None]] = [
+            (item.branch, item.head, item)
+            for item in inventory
+            if (
+                (all_delivered and item.branch != delivery_branch)
+                or item.branch == branch
+                or (worktree is not None and item.path == worktree.resolve())
+            )
+        ]
+        for name in sorted((set(refs) | pending) - counts.keys() - {delivery_branch}):
+            if (name.startswith(("change/", "batch/")) or name in pending) and (
+                all_delivered or name == branch
+            ):
+                candidates.append((name, refs.get(name, ""), None))
+        if not candidates and not all_delivered:
+            raise AdmissionError(
+                "cleanup selector names no registered workspace or Signetum branch"
+            )
+        removed: list[dict[str, object]] = []
+        retained: list[dict[str, object]] = []
+        for name, tip, item in candidates:
+            row: dict[str, object] = {"branch": name}
+            if item:
+                row["worktree"] = str(item.path)
+            try:
+                if name is None:
+                    if item and not item.path.is_dir():
+                        retained.append(
+                            {
+                                **row,
+                                "reason": (
+                                    f"missing checkout {item.path}; "
+                                    "inspect git worktree prune --dry-run"
+                                ),
+                            }
+                        )
+                    continue
+                if not tip and name in pending:
+                    tip = json.loads(_pending(root, name).read_text())["tip"]
+                result: dict[str, object]
+                if item and counts[name] > 1:
+                    result = {"reason": "duplicate checkouts"}
+                elif item and refs.get(name) != tip:
+                    result = {"reason": "advanced"}
+                else:
+                    result = _settle_checkout(
+                        repository,
+                        root,
+                        name,
+                        tip,
+                        item,
+                        published,
+                        proved,
+                        protected,
+                        occupied,
+                        discard=discard,
+                    )
+                if "reason" not in result:
+                    removed.append(result)
+                    continue
+                row.update(result)
+            except (OSError, ValueError, TypeError, KeyError) as error:
+                row["reason"] = str(error)
+            if name and _pending(root, name).is_file():
+                try:
+                    intent = json.loads(_pending(root, name).read_text())
+                    key = intent["key"]
+                    if intent.get("previous_saved"):
+                        row["previous_saved"] = intent["previous_saved"]
+                    if not fullmatch(r"[0-9a-f]{32}", key):
+                        raise AdmissionError("invalid cleanup storage key")
+                    if intent["worktree"]:
+                        original = root / "cleanup" / key
+                        recreated = Path(intent["worktree"])
+                        if original.is_dir() and recreated.exists():
+                            row["reason"] = (
+                                f"{row['reason']}. The original checkout is at {original}. "
+                                f"Move the recreated folder {recreated} aside, then run "
+                                "maintenance cleanup --all-delivered from the delivery checkout."
+                            )
+                    if (root / "saved" / key).is_dir():
+                        row["saved"] = saved_data(root / "saved" / key)
+                except (OSError, ValueError, TypeError, KeyError) as error:
+                    row["diagnostic"] = str(error)
+            retained.append(row)
+        return {
+            **({"hint": _DECLARATION_HINT} if any("hint" in row for row in removed) else {}),
+            "status": "cleaned",
+            "remote": published,
+            "removed": removed,
+            "retained": retained,
+            "elapsed_seconds": perf_counter() - started,
+        }
+
+
+def cleanup_after_delivery(repository: Path) -> dict[str, object]:
+    """A published commit survives even a refusal before inventory is available."""
+    try:
+        return cleanup(repository, all_delivered=True)
+    except Exception as error:
+        status, expected = error_category(error)
+        progress = error.progress if isinstance(error, CleanupError) else {}
+        return {
+            "status": status.value,
+            "cause": str(error),
+            "expected": expected,
+            "removed": [],
+            "retained": [],
+            **progress,
+        }
 
 
 _COMMIT = r"(?:[0-9a-f]{40}|[0-9a-f]{64})"
@@ -757,13 +953,12 @@ def workspace_abandon(
             )
         if refusal:
             raise AdmissionError(f"workspace-abandon refuses {refusal} workspace")
-        if record is None or item.head != record.base:
-            proof = content_proof(repository, item.head, published)
-            if proof is not None:
-                raise AdmissionError(
-                    f"workspace proves {proof['outcome']}; use maintenance cleanup",
-                    expected=f"maintenance cleanup --worktree {shlex.quote(str(item.path))}",
-                )
+        proved = delivered_workspaces(repository, delivery_branch, published)
+        if any((kind, item.branch, item.head) in proved for kind in ("batch", "member")):
+            raise AdmissionError(
+                "workspace proves delivered; use maintenance cleanup",
+                expected=f"maintenance cleanup --worktree {shlex.quote(str(item.path))}",
+            )
         refusal = _clean_reason(item, discard)
         if refusal:
             raise AdmissionError(

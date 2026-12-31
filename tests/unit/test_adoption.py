@@ -95,6 +95,16 @@ def test_partial_filesystem_failure_rolls_back_owned_writes(adoption, monkeypatc
     assert retired.stat().st_mode & 0o777 == 0o755
 
 
+def test_adoption_accepts_git_patterns_and_rejects_multiline_entries(adoption):
+    root, request = adoption
+    manifest = request.manifest.replace(
+        "[repository]\n", '[repository]\nreproducible = ["**/deps/", "!private/"]\n'
+    )
+    preview(root, replace(request, manifest=manifest))
+    with pytest.raises(ValueError):
+        preview(root, replace(request, manifest=manifest.replace("deps/", "deps/\\n*")))
+
+
 def test_invalid_bindings_and_subdirectory_do_not_create_a_plan(adoption):
     root, request = adoption
     with pytest.raises(ValueError):

@@ -70,10 +70,11 @@ def publish_batch(
     if not is_ancestor(source, expected_base, expected_tip):
         raise AdmissionError("batch tip does not descend from expected base")
     tree = git(source, "rev-parse", f"{expected_tip}^{{tree}}")
+    batch = git(source, "symbolic-ref", "--short", "HEAD")
     if resumed_commit is None:
         delivery_commit = commit_operation(
             source,
-            _publication_intent(target_branch, expected_base, expected_tip, message, tree),
+            _publication_intent(target_branch, expected_base, expected_tip, message, tree, batch),
         )
         try:
             guarded_push(
@@ -91,7 +92,7 @@ def publish_batch(
         delivery_commit = _resume_publication(
             source,
             resumed_commit,
-            _publication_intent(target_branch, expected_base, expected_tip, message, tree),
+            _publication_intent(target_branch, expected_base, expected_tip, message, tree, batch),
             target_branch,
         )
     remote_after = remote_tip(target, target_branch)
@@ -115,6 +116,7 @@ def _resume_publication(
         for document in load_index(repository).by_id.values()
         if document.get("kind") == intent.kind
         and document.get("branch") == intent.branch
+        and document.get("batch") in (None, intent.batch)
         and document.get("before") == intent.before
         and document.get("source") == intent.source
         and document.get("base") == intent.base
@@ -141,10 +143,11 @@ def _resume_publication(
 
 
 def _publication_intent(
-    branch: str, expected_base: str, expected_tip: str, message: str, tree: str
+    branch: str, expected_base: str, expected_tip: str, message: str, tree: str, batch: str
 ) -> OperationIntent:
     return OperationIntent(
         kind="publication",
+        batch=batch,
         branch=branch,
         before=expected_base,
         source=expected_tip,

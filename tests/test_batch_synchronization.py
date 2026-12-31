@@ -837,7 +837,7 @@ def test_installed_engine_update_continues_an_open_batch(repository, monkeypatch
     assert delivered["source"] == batch_tip
     assert delivered["base"] == base
     assert [item["original"] for item in delivered["members"]] == tips
-    assert delivered["cleanup"]["status"] == "pending"
+    assert delivered["cleanup"]["status"] == "cleaned"
     assert delivered["engine"] == runtime_identity.identity()
     assert delivered["validation"]["final_receipt"] != old_final["receipt"]
     final = json.loads(Path(delivered["validation"]["final_receipt"]).read_text())
@@ -866,12 +866,20 @@ def test_installed_engine_update_continues_an_open_batch(repository, monkeypatch
     for index in range(1, 4):
         assert (root / f"member-{index}.txt").read_text() == f"member-{index}"
 
-    cleaned = invoke(root, ["maintenance", "cleanup", "--all-delivered"], "cleaned")
+    cleaned = delivered["cleanup"]
+    assert {item["branch"]: item["reason"] for item in cleaned["retained"]} == {
+        "batch/original": "active_runtime"
+    }
     assert {item["branch"]: item["outcome"] for item in cleaned["removed"]} == {
-        "batch/original": "delivered",
         **{f"change/member-{index}": "delivered" for index in range(1, 4)},
     }
-    assert all(not worktree.exists() for worktree in [batch, *members])
+    assert all(not member.exists() for member in members)
+    assert batch.exists()
+    repeated = invoke(root, ["maintenance", "cleanup", "--all-delivered"], "cleaned")
+    assert [(item["branch"], item["outcome"]) for item in repeated["removed"]] == [
+        ("batch/original", "delivered")
+    ]
+    assert not batch.exists()
     assert git_output(root, "branch", "--format=%(refname:short)") == "main"
 
 

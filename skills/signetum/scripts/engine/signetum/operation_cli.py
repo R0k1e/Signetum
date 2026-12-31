@@ -14,6 +14,7 @@ from signetum.manifest import ManifestError, UnsupportedManifestError
 from signetum.operations import (
     EXIT_CODES,
     AdmissionError,
+    CleanupError,
     OperationError,
     OperationResult,
     OperationStatus,
@@ -74,6 +75,8 @@ def run_operation(
 
 def _node_fields(error: Exception) -> dict[str, object]:
     """Failed shards and first-attempt failed nodes, whole even when the cause is truncated."""
+    if isinstance(error, CleanupError):
+        return error.progress
     if not isinstance(error, ValidationExecutionError):
         return {}
     shards = (

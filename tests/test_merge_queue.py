@@ -93,6 +93,8 @@ def test_queue_delivers_ready_members_round_by_round(repository):
     charlie = ready_member(root, "charlie", "charlie.txt")
     delta = unready_member(root, "delta", "delta.txt")
     echo = unready_member(root, "echo", "echo.txt")
+    (root / ".git/info/exclude").write_text("*.local\n")
+    (alpha / "key.local").write_text("keep")
     finals: list[Path] = []
 
     def ready_during_final(cwd, module, arguments):
@@ -123,6 +125,12 @@ def test_queue_delivers_ready_members_round_by_round(repository):
     # Remaining members stay on their tip; nothing is synchronized after delivery.
     assert "synchronized" not in first and "sync_conflicts" not in first
     assert {"batch/alpha", "change/alpha", "change/charlie"} <= set(first["cleanup"]["removed"])
+    saved = first["cleanup"]["saved"]["change/alpha"]
+    assert saved["bytes"] == 4
+    assert (Path(saved["path"]) / "key.local").read_text() == "keep"
+    assert {row["branch"]: row["reason"] for row in first["cleanup"]["retained"]}[
+        "change/bravo"
+    ] == "not_contained"
     assert (root / "shared.txt").read_text() == "alpha"
     assert (root / "charlie.txt").is_file()
     assert not alpha.exists() and not charlie.exists()
@@ -234,7 +242,30 @@ def test_a_failed_publication_is_retried_without_another_final(repository):
     assert report["publication_attempts"] == 1
     assert calls.count("final") == 1
     assert calls.count("batch-deliver") == 1
+    assert calls.count("cleanup") == 1
+    assert set(report["cleanup"]["removed"]) == {"batch/alpha", "change/alpha"}
     assert (root / "alpha.txt").is_file()
+
+
+def test_queue_resumes_cleanup_after_the_batch_directory_is_gone(repository):
+    root, _ = repository
+    ready_member(root, "alpha", "alpha.txt")
+
+    def stop_in_cleanup(cwd, module, arguments):
+        if arguments[:1] == ["cleanup"]:
+            batch = ops.workspace_destination(root, "batch/alpha")
+            git_output(root, "worktree", "remove", str(batch))
+            raise Killed
+        return None
+
+    with pytest.raises(Killed):
+        queue_pass(root, operations(root, stop_in_cleanup))
+
+    resumed = queue_pass(root, operations(root))
+    assert resumed["outcome"] == "delivered"
+    assert resumed["delivery"]["members"] == ["change/alpha"]
+    assert set(resumed["cleanup"]["removed"]) == {"batch/alpha", "change/alpha"}
+    assert git_output(root, "branch", "--format=%(refname:short)") == "main"
 
 
 def test_a_killed_queue_resumes_its_batch(repository):

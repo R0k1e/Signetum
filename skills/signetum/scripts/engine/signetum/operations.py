@@ -33,6 +33,17 @@ class OperationError(ValueError):
         self.expected = expected
 
 
+class CleanupError(OperationError):
+    """Keep the confirmed work of a sweep that stopped partway through."""
+
+    def __init__(
+        self, cause: str, status: OperationStatus, expected: str, progress: dict[str, object]
+    ):
+        super().__init__(cause, expected=expected)
+        self.status = status
+        self.progress = progress
+
+
 class AdmissionError(OperationError):
     """A lifecycle precondition cannot be established safely."""
 
