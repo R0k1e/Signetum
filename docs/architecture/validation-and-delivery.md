@@ -558,7 +558,7 @@ parents and messages. Synchronization, patch equivalence and ancestry alone
 leave the checkout in place. The same proof applies to loose `change/*` and
 `batch/*` branches. Git can refuse non-forced branch deletion.
 
-Git status includes all untracked files. A temporary index checks entries
+Git status requests all untracked files. A temporary index checks entries
 marked assume-unchanged or skip-worktree without editing the user's index.
 The sweep respects `git worktree lock` and reports missing paths with
 `git worktree prune --dry-run`. Local failures retain their own diagnostics.
@@ -567,8 +567,10 @@ The delivered checkout's manifest declares reproducible ignored paths in
 `repository.reproducible`. Git matches this list separately from ordinary
 ignores. Preparation records no file inventory. Cleanup skips declared
 directories during file preservation and uses Git's directory inventory to
-detect nested repositories. A nested repository with its own work blocks
-removal. Tagged caches and source-backed Python bytecode may expire too.
+detect nested repositories. Outside those directories and tagged caches, the
+walk checks for sockets and pipes that Git omits at the root and beside
+tracked files. A nested repository with its own work blocks removal. Tagged
+caches and source-backed Python bytecode may expire too.
 Other ignored files move by relative path to `signetum/saved` under the Git
 common directory. Results and retirement records report the paths and
 regular file sizes. Storage has no automatic expiry. A failed move keeps the

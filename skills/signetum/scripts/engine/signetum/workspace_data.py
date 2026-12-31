@@ -1,6 +1,7 @@
 """Preserve ignored data outside reproducible paths and caches."""
 
 import importlib.util
+import os
 import stat
 import tempfile
 from pathlib import Path
@@ -107,11 +108,23 @@ def local_data(path: Path, patterns: tuple[str, ...]) -> list[Path]:
                 f"{kind} {name}; stop its owner and move or remove it before retrying"
             )
 
-    # Git can list both a directory and its ignored descendants. Only the
-    # outermost entry owns the traversal, independent of listing order.
-    for name in roots:
-        if roots.isdisjoint(name.parents):
-            visit(name)
+    # Git can list a directory and its descendants, but omits sockets and
+    # pipes among tracked files or at the root. Walk to the outermost ignored
+    # entries once, leaving their traversal and cache exclusions to visit.
+    directories = [Path()]
+    while directories:
+        directory = directories.pop()
+        with os.scandir(path / directory) as entries:
+            for entry in entries:
+                if entry.name == ".git":
+                    continue
+                name = directory / entry.name
+                if name in roots:
+                    visit(name)
+                elif entry.is_dir(follow_symlinks=False):
+                    directories.append(name)
+                elif not entry.is_symlink() and not entry.is_file(follow_symlinks=False):
+                    visit(name)
     if opaque:
         prefixes = tuple(opaque)
         for entry in _ignored(path, "--exclude-standard"):
